@@ -247,6 +247,20 @@
                             android:layout_height="wrap_content"
                             android:orientation="vertical">
 
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Recommended"
+                                android:textSize="10sp"
+                                android:textStyle="bold"
+                                android:maxLines="1"
+                                android:singleLine="true"
+                                android:textColor="?attr/colorPrimary"
+                                android:background="@drawable/rounded_bg_solid"
+                                android:paddingHorizontal="6dp"
+                                android:paddingVertical="2dp"
+                                android:layout_marginBottom="4dp" />
+
                             <LinearLayout
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
@@ -259,18 +273,6 @@
                                     android:text="Block Launcher Gestures"
                                     android:textColor="?android:attr/textColorPrimary"
                                     android:textSize="16sp" />
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="Recommended"
-                                    android:textSize="11sp"
-                                    android:textStyle="bold"
-                                    android:textColor="?attr/colorPrimary"
-                                    android:background="@drawable/rounded_bg_solid"
-                                    android:paddingHorizontal="8dp"
-                                    android:paddingVertical="3dp"
-                                    android:layout_marginStart="8dp" />
 
                                 <ImageButton
                                     android:id="@+id/btn_info_block_gestures"
