@@ -53,6 +53,7 @@ public class SphereModeActivity extends AndroidApplication {
     private static final String TAG = "AuraOrbit.SphereMode";
     
     private SphereEngine sphereEngine;
+    private boolean pendingOpenHaptic = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -89,6 +90,9 @@ public class SphereModeActivity extends AndroidApplication {
         String groupName = getIntent().getStringExtra("group_name");
         if (groupName == null) {
             groupName = getIntent().getStringExtra("widget_name");
+        }
+        if (groupName != null) {
+            pendingOpenHaptic = true;
         }
 
         // Initialize libGDX with activityMode=true so the engine bypasses all
@@ -232,6 +236,9 @@ public class SphereModeActivity extends AndroidApplication {
             if (groupName == null) {
                 groupName = intent.getStringExtra("widget_name");
             }
+            if (groupName != null) {
+                pendingOpenHaptic = true;
+            }
             sphereEngine.setPinnedGroupName(groupName);
         }
     }
@@ -247,6 +254,11 @@ public class SphereModeActivity extends AndroidApplication {
         // Always hide system bars on resume to ensure the activity stays immersive
         // if the user pulled down the notification shade.
         hideSystemBars();
+
+        if (pendingOpenHaptic) {
+            pendingOpenHaptic = false;
+            HapticHelper.tickSphereOpen(findViewById(android.R.id.content), this);
+        }
     }
 
     @Override

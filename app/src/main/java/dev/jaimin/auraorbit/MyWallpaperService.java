@@ -20,6 +20,11 @@ public class MyWallpaperService extends AndroidLiveWallpaperService {
     private SharedPreferences prefs;
     public static volatile boolean isActivityActive = false;
 
+    @androidx.annotation.Nullable
+    public android.view.View getOverlayView() {
+        return isOverlayAdded ? overlayView : null;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
