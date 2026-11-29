@@ -15,8 +15,10 @@ import androidx.preference.PreferenceManager;
 
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.materialswitch.MaterialSwitch;
 
 import dev.jaimin.auraorbit.AppFetcher;
+import dev.jaimin.auraorbit.HapticHelper;
 import dev.jaimin.auraorbit.SphereWidgetProvider;
 import dev.jaimin.auraorbit.R;
 
@@ -62,7 +64,7 @@ public class DashboardFragment extends Fragment {
                         .getPackageInfo(requireContext().getPackageName(), 0).versionName;
                 tvAppVersion.setText("v" + versionName);
             } catch (Exception e) {
-                tvAppVersion.setText("v3.0.1");
+                tvAppVersion.setText("v3.0.2");
             }
         }
 
@@ -104,6 +106,18 @@ public class DashboardFragment extends Fragment {
                     .setNegativeButton("Cancel", null)
                     .show();
         });
+
+        // Haptic Feedback
+        MaterialSwitch switchHaptic = view.findViewById(R.id.switch_haptic_feedback);
+        if (switchHaptic != null) {
+            switchHaptic.setChecked(prefs.getBoolean(HapticHelper.PREF_HAPTIC_FEEDBACK, true));
+            switchHaptic.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                prefs.edit().putBoolean(HapticHelper.PREF_HAPTIC_FEEDBACK, isChecked).apply();
+                if (isChecked) {
+                    HapticHelper.tickIconHit(requireContext());
+                }
+            });
+        }
 
         // GitHub link
         view.findViewById(R.id.btn_github).setOnClickListener(v -> {

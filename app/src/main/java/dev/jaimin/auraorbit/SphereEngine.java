@@ -3760,6 +3760,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
 
         // ─── Start launch animation for the tapped app ────────────────
         if (closestIdx >= 0) {
+            if (!isPreviewMode) {
+                HapticHelper.tickIconHit(context);
+            }
             AppFetcher.AppNode tappedNode = appNodes.get(closestIdx);
             Log.i(TAG, "Starting launch animation for: " + tappedNode.appName
                     + " (" + tappedNode.packageName + ")");

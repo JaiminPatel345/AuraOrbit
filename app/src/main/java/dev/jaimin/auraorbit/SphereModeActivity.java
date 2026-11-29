@@ -90,6 +90,9 @@ public class SphereModeActivity extends AndroidApplication {
         if (groupName == null) {
             groupName = getIntent().getStringExtra("widget_name");
         }
+        if (groupName != null) {
+            HapticHelper.tickSphereOpen(this);
+        }
 
         // Initialize libGDX with activityMode=true so the engine bypasses all
         // wallpaper-specific guards (page isolation, edge exclusion, zoom revert,
@@ -231,6 +234,9 @@ public class SphereModeActivity extends AndroidApplication {
             String groupName = intent.getStringExtra("group_name");
             if (groupName == null) {
                 groupName = intent.getStringExtra("widget_name");
+            }
+            if (groupName != null) {
+                HapticHelper.tickSphereOpen(this);
             }
             sphereEngine.setPinnedGroupName(groupName);
         }
