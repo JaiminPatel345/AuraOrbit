@@ -114,7 +114,7 @@ public class DashboardFragment extends Fragment {
             switchHaptic.setOnCheckedChangeListener((buttonView, isChecked) -> {
                 prefs.edit().putBoolean(HapticHelper.PREF_HAPTIC_FEEDBACK, isChecked).apply();
                 if (isChecked) {
-                    HapticHelper.tickIconHit(requireContext());
+                    HapticHelper.tickIconHit(buttonView, requireContext());
                 }
             });
         }
