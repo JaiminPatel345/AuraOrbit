@@ -663,12 +663,27 @@ public class WidgetEditFragment extends Fragment {
     private void showSelectAppsDialog() {
         View dialogView = LayoutInflater.from(requireContext()).inflate(R.layout.dialog_select_apps, null);
         TextInputEditText searchInput = dialogView.findViewById(R.id.dialog_member_search_input);
+        com.google.android.material.checkbox.MaterialCheckBox cbSelectAll =
+                dialogView.findViewById(R.id.dialog_cb_select_all);
         RecyclerView recyclerView = dialogView.findViewById(R.id.dialog_member_list);
         recyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
         recyclerView.setAdapter(memberAdapter);
 
+        Runnable syncSelectAll = () -> {
+            boolean hasVisible = memberAdapter.hasVisibleItems();
+            cbSelectAll.setEnabled(hasVisible);
+            cbSelectAll.setChecked(hasVisible && memberAdapter.areAllVisibleSelected());
+        };
+        memberAdapter.setOnSelectionOrFilterChanged(syncSelectAll);
+
         // Reset filter
         memberAdapter.filter("");
+        syncSelectAll.run();
+
+        cbSelectAll.setOnClickListener(v -> {
+            memberAdapter.setAllVisibleSelected(cbSelectAll.isChecked());
+            updateAppsSummary();
+        });
 
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -686,6 +701,7 @@ public class WidgetEditFragment extends Fragment {
                     updateLivePreview();
                 })
                 .setOnDismissListener(dialog -> {
+                    memberAdapter.setOnSelectionOrFilterChanged(null);
                     updateAppsSummary();
                     updateLivePreview();
                 })
@@ -1324,6 +1340,38 @@ public class WidgetEditFragment extends Fragment {
         private final List<MemberRow> allItems     = new ArrayList<>();
         private final List<MemberRow> displayItems = new ArrayList<>();
         private String currentQuery = "";
+        @Nullable
+        private Runnable onSelectionOrFilterChanged;
+
+        void setOnSelectionOrFilterChanged(@Nullable Runnable callback) {
+            this.onSelectionOrFilterChanged = callback;
+        }
+
+        boolean hasVisibleItems() {
+            return !displayItems.isEmpty();
+        }
+
+        boolean areAllVisibleSelected() {
+            if (displayItems.isEmpty()) return false;
+            for (MemberRow r : displayItems) {
+                if (!workingMembers.contains(r.packageName)) return false;
+            }
+            return true;
+        }
+
+        void setAllVisibleSelected(boolean select) {
+            for (MemberRow r : displayItems) {
+                if (select) {
+                    workingMembers.add(r.packageName);
+                } else {
+                    workingMembers.remove(r.packageName);
+                }
+            }
+            notifyDataSetChanged();
+            if (onSelectionOrFilterChanged != null) {
+                onSelectionOrFilterChanged.run();
+            }
+        }
 
         void setItems(@NonNull List<MemberRow> items) {
             allItems.clear();
@@ -1349,6 +1397,9 @@ public class WidgetEditFragment extends Fragment {
                 }
             }
             notifyDataSetChanged();
+            if (onSelectionOrFilterChanged != null) {
+                onSelectionOrFilterChanged.run();
+            }
         }
 
         @NonNull
@@ -1401,6 +1452,9 @@ public class WidgetEditFragment extends Fragment {
                     holder.check.setChecked(true);
                 }
                 updateAppsSummary();
+                if (onSelectionOrFilterChanged != null) {
+                    onSelectionOrFilterChanged.run();
+                }
             });
         }
 
