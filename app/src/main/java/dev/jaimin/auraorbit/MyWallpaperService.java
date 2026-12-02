@@ -18,6 +18,7 @@ public class MyWallpaperService extends AndroidLiveWallpaperService {
     private WindowManager.LayoutParams overlayParams;
     private boolean isOverlayAdded = false;
     private SharedPreferences prefs;
+    private SharedPreferences.OnSharedPreferenceChangeListener permanentSpherePrefListener;
     public static volatile boolean isActivityActive = false;
 
     @androidx.annotation.Nullable
@@ -30,6 +31,13 @@ public class MyWallpaperService extends AndroidLiveWallpaperService {
         super.onCreate();
         bypassHiddenApiRestrictions();
         prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this);
+        permanentSpherePrefListener = (sharedPreferences, key) -> {
+            if (SphereMath.PREF_PERMANENT_SPHERE_ENABLED.equals(key)
+                    && !sharedPreferences.getBoolean(SphereMath.PREF_PERMANENT_SPHERE_ENABLED, false)) {
+                removeOverlay();
+            }
+        };
+        prefs.registerOnSharedPreferenceChangeListener(permanentSpherePrefListener);
 
         getApplication().registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
             private int resumedActivities = 0;
@@ -95,6 +103,9 @@ public class MyWallpaperService extends AndroidLiveWallpaperService {
         public void onVisibilityChanged(boolean visible) {
             super.onVisibilityChanged(visible);
             if (visible) {
+                if (prefs != null && !prefs.getBoolean(SphereMath.PREF_PERMANENT_SPHERE_ENABLED, false)) {
+                    removeOverlay();
+                }
                 if (app != null && app.getApplicationListener() instanceof SphereEngine) {
                     ((SphereEngine) app.getApplicationListener()).setPreviewModeAuthoritative(isPreview());
                 }
@@ -135,15 +146,20 @@ public class MyWallpaperService extends AndroidLiveWallpaperService {
 
     @Override
     public void onDestroy() {
+        if (prefs != null && permanentSpherePrefListener != null) {
+            prefs.unregisterOnSharedPreferenceChangeListener(permanentSpherePrefListener);
+            permanentSpherePrefListener = null;
+        }
         removeOverlay();
         super.onDestroy();
     }
 
     public void updateOverlay(boolean interactive, int ignoredX, int ignoredY, int ignoredSize) {
+        boolean permanentEnabled = prefs.getBoolean(SphereMath.PREF_PERMANENT_SPHERE_ENABLED, false);
         boolean blockEnabled = prefs.getBoolean("pref_block_launcher_gestures", false);
         boolean canDraw = Settings.canDrawOverlays(this);
 
-        if (isActivityActive || !blockEnabled || !canDraw || !interactive) {
+        if (!permanentEnabled || isActivityActive || !blockEnabled || !canDraw || !interactive) {
             removeOverlay();
             return;
         }

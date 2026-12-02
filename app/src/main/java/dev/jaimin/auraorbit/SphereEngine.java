@@ -2,6 +2,10 @@ package dev.jaimin.auraorbit;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.util.Log;
 
 import androidx.preference.PreferenceManager;
@@ -189,7 +193,11 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
     private final boolean activityMode;
     public boolean applyPositionAndScale = false;
     private boolean touchStartedOutsideSphere = false;
-    private boolean permanentSphereEnabled = false;
+    private volatile boolean permanentSphereEnabled = false;
+
+    private boolean isSphereFeatureEnabled() {
+        return SphereMath.isSphereFeatureEnabled(activityMode, pinnedGroupName, permanentSphereEnabled);
+    }
 
     // ─── Camera & Rendering ─────────────────────────────────────────────
     private PerspectiveCamera camera;
@@ -239,6 +247,54 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
     private float iconSize;                // Configurable icon dimensions
     private float rotationSpeedFactor;     // Multiplier for auto-spin and fling
     private float sphereScale = 1.0f;      // Custom size multiplier from position editor
+    private boolean inverseSphere = false; // Inside-out full-screen view
+    private boolean tiltToLookEnabled = true;
+
+    // ─── Tilt-to-Look sensor state (TYPE_ROTATION_VECTOR, no permissions) ─
+    private SensorManager sensorManager;
+    private Sensor rotationSensor;
+    private boolean sensorRegistered = false;
+    private boolean hasTiltBaseline = false;
+    private final Quaternion rawSensorQuat = new Quaternion();
+    private final Quaternion tiltBaselineQuat = new Quaternion();
+    private final float[] tiltRotMatrix = new float[9];
+    private final float[] tiltSpinOut = new float[2];
+    private float tiltSpinX = 0f;
+    private float tiltSpinY = 0f;
+    private final Vector3 baseCamPos = new Vector3();
+
+    private final SensorEventListener tiltSensorListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (event.sensor.getType() != Sensor.TYPE_ROTATION_VECTOR || !tiltToLookEnabled) {
+                return;
+            }
+            SensorManager.getRotationMatrixFromVector(tiltRotMatrix, event.values);
+            rawSensorQuat.setFromAxes(
+                    tiltRotMatrix[0], tiltRotMatrix[1], tiltRotMatrix[2],
+                    tiltRotMatrix[3], tiltRotMatrix[4], tiltRotMatrix[5],
+                    tiltRotMatrix[6], tiltRotMatrix[7], tiltRotMatrix[8]
+            );
+            if (!hasTiltBaseline) {
+                tiltBaselineQuat.set(rawSensorQuat);
+                tiltSpinX = 0f;
+                tiltSpinY = 0f;
+                hasTiltBaseline = true;
+                return;
+            }
+            SphereMath.computeTiltSpinRates(
+                    rawSensorQuat.x, rawSensorQuat.y, rawSensorQuat.z, rawSensorQuat.w,
+                    tiltBaselineQuat.x, tiltBaselineQuat.y, tiltBaselineQuat.z, tiltBaselineQuat.w,
+                    tiltSpinOut
+            );
+            tiltSpinX = tiltSpinOut[0];
+            tiltSpinY = tiltSpinOut[1];
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {
+        }
+    };
 
     /**
      * Adaptive layout radius — computed after apps are loaded in buildScene.
@@ -774,7 +830,11 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             "pref_sphere_y",
             "pref_sphere_scale",
             "pref_sphere_position",
-            "pref_gesture_capture_scale_percent"
+            "pref_gesture_capture_scale_percent",
+            SphereMath.PREF_PERMANENT_SPHERE_ENABLED,
+            SphereMath.PREF_INVERSE_SPHERE,
+            SphereMath.PREF_TILT_TO_LOOK_GLOBAL,
+            SphereMath.PREF_TILT_TO_LOOK_PERMANENT
     );
 
     /**
@@ -965,6 +1025,17 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         }
         rotationSpeedFactor = MathUtils.clamp(speedPref / 100f, 0.1f, 3.0f);
 
+        String invKey = pinnedGroupName != null
+                ? SphereMath.PREF_INVERSE_SPHERE + "_" + pinnedGroupName
+                : SphereMath.PREF_INVERSE_SPHERE;
+        inverseSphere = prefs.getBoolean(invKey, false);
+
+        boolean globalTilt = prefs.getBoolean(SphereMath.PREF_TILT_TO_LOOK_GLOBAL, true);
+        String tiltKey = pinnedGroupName != null
+                ? "pref_tilt_to_look_" + pinnedGroupName
+                : SphereMath.PREF_TILT_TO_LOOK_PERMANENT;
+        tiltToLookEnabled = SphereMath.isTiltToLookEffective(globalTilt, prefs.getBoolean(tiltKey, true));
+
         // Target FPS
         try {
             String defaultFpsStr = prefs.getString("pref_target_fps", "120");
@@ -1036,6 +1107,16 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         sb.append(prefs.getString(posKey, prefs.getString("pref_sphere_position", "center"))).append('|');
         sb.append(prefs.getFloat(xKey, prefs.getFloat("pref_sphere_x", 0f))).append('|');
         sb.append(prefs.getFloat(yKey, prefs.getFloat("pref_sphere_y", 0f))).append('|');
+
+        String invKey = pinnedGroupName != null
+                ? SphereMath.PREF_INVERSE_SPHERE + "_" + pinnedGroupName
+                : SphereMath.PREF_INVERSE_SPHERE;
+        String tiltKey = pinnedGroupName != null
+                ? "pref_tilt_to_look_" + pinnedGroupName
+                : SphereMath.PREF_TILT_TO_LOOK_PERMANENT;
+        sb.append(prefs.getBoolean(invKey, false)).append('|');
+        sb.append(prefs.getBoolean(SphereMath.PREF_TILT_TO_LOOK_GLOBAL, true)).append('|');
+        sb.append(prefs.getBoolean(tiltKey, true)).append('|');
 
         // System-wallpaper mirror: changing the system wallpaper or granting
         // MANAGE_EXTERNAL_STORAGE must both trigger a background rebuild on next
@@ -1212,18 +1293,8 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         // ─── Update camera position for new radius ───────────────────────
         float vpW = camera.viewportWidth  > 0 ? camera.viewportWidth  : Gdx.graphics.getWidth();
         float vpH = camera.viewportHeight > 0 ? camera.viewportHeight : Gdx.graphics.getHeight();
-        
-        float[] dxDyScale = new float[3];
-        getActivePositionAndScale(dxDyScale);
-        float dx = dxDyScale[0];
-        float dy = dxDyScale[1];
-        float scale = dxDyScale[2];
-        sphereScale = scale;
-        
-        float camDist = computeCameraDistance(vpW, vpH) / scale;
-        camera.position.set(-dx, -dy, camDist);
-        camera.lookAt(-dx, -dy, 0f);
-        camera.update();
+        updateCameraForCurrentMode(vpW, vpH);
+        updateTiltSensorRegistration();
 
         // ─── Reset animation state on rebuild ────────────────────────────
         // applyConfig disposes all decals so any in-flight launch animation
@@ -1245,31 +1316,46 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         gestureSnapshotValid = false;
         lastGestureEndNanos = Long.MIN_VALUE / 2;
 
-        boolean isFallback = false;
-        if (tempPackages != null && !tempPackages.isEmpty()) {
-            appNodes = AppFetcher.fetchAppsByPackages(context, tempPackages);
-        } else {
-            appNodes = AppFetcher.fetchSelectedApps(context, pinnedGroupName);
-        }
-        
-        if (appNodes.isEmpty()) {
-            java.util.List<android.content.pm.ResolveInfo> launchable = AppFetcher.getAllLaunchableApps(context);
-            java.util.List<String> pkgs = new java.util.ArrayList<>();
-            for (android.content.pm.ResolveInfo ri : launchable) {
-                if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
-                    pkgs.add(ri.activityInfo.packageName);
-                }
+        if (!isSphereFeatureEnabled()) {
+            if (decals != null) {
+                decals.clear();
             }
-            appNodes = AppFetcher.fetchAppsByPackages(context, pkgs);
-            isFallback = true;
-        }
+            appNodes = new java.util.ArrayList<>();
+            effectiveRadius = sphereRadius;
+            lastOverlayInteractive = false;
+            lastOverlaySize = 0;
+            if (LauncherStateService.LauncherState.serviceConnected) {
+                LauncherStateService.updateOverlayState(false, 0);
+            }
+            if (!activityMode && context instanceof MyWallpaperService) {
+                ((MyWallpaperService) context).updateOverlay(false, 0, 0, 0);
+            }
+        } else {
+            boolean isFallback = false;
+            if (tempPackages != null && !tempPackages.isEmpty()) {
+                appNodes = AppFetcher.fetchAppsByPackages(context, tempPackages);
+            } else {
+                appNodes = AppFetcher.fetchSelectedApps(context, pinnedGroupName);
+            }
 
-        
-        distributeNodesOnSphere();
-        createDecals();
-        // if (pinnedGroupName == null) {
-        //     buildGroupBackdrops();
-        // }
+            if (appNodes.isEmpty()) {
+                java.util.List<android.content.pm.ResolveInfo> launchable = AppFetcher.getAllLaunchableApps(context);
+                java.util.List<String> pkgs = new java.util.ArrayList<>();
+                for (android.content.pm.ResolveInfo ri : launchable) {
+                    if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                        pkgs.add(ri.activityInfo.packageName);
+                    }
+                }
+                appNodes = AppFetcher.fetchAppsByPackages(context, pkgs);
+                isFallback = true;
+            }
+
+            distributeNodesOnSphere();
+            createDecals();
+            // if (pinnedGroupName == null) {
+            //     buildGroupBackdrops();
+            // }
+        }
 
         // ─── Reload background: custom photo > system wallpaper mirror > gradient ──
         //
@@ -1985,6 +2071,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
      * flag is always consistent with the actual touch state.
      */
     private boolean shouldIgnoreInput() {
+        if (!isSphereFeatureEnabled()) {
+            return true;
+        }
         if (activityMode) {
             return false;
         }
@@ -2092,7 +2181,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
                     float visualRadius = (effRadius * (screenW / 16f)) * scale;
 
                     float dist = com.badlogic.gdx.math.Vector2.dst(x, y, centerX, centerY);
-                    if (dist > visualRadius) {
+                    if (!inverseSphere && dist > visualRadius) {
                         fanOutAndFinish();
                     }
                     return true;
@@ -2199,8 +2288,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
                 // Convert screen-space drag to rotation angles
                 // deltaX → rotate around Y axis (horizontal drag = horizontal spin)
                 // deltaY → rotate around X axis (vertical drag = vertical spin)
-                float angleY = deltaX * ROTATION_SENSITIVITY;
-                float angleX = deltaY * ROTATION_SENSITIVITY;
+                float dragSign = SphereMath.getDragRotationSign(inverseSphere);
+                float angleY = deltaX * ROTATION_SENSITIVITY * dragSign;
+                float angleX = deltaY * ROTATION_SENSITIVITY * dragSign;
 
                 // Pre-multiply: apply rotation in WORLD space so horizontal drags
                 // always spin around the screen-vertical Y axis.
@@ -2269,10 +2359,11 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
 
                 // Map screen-space fling velocity to angular velocity, scaled
                 // by the user's rotation speed preference.
+                float dragSign = SphereMath.getDragRotationSign(inverseSphere);
                 angularVelocity.set(
-                        velocityY * FLING_SENSITIVITY * rotationSpeedFactor,   // X axis
-                        velocityX * FLING_SENSITIVITY * rotationSpeedFactor,  // Y axis
-                        0f                                                       // No Z
+                        velocityY * FLING_SENSITIVITY * rotationSpeedFactor * dragSign,   // X axis
+                        velocityX * FLING_SENSITIVITY * rotationSpeedFactor * dragSign,   // Y axis
+                        0f                                                                // No Z
                 );
 
                 // Clamp maximum angular velocity to prevent seizure-inducing spins
@@ -2366,8 +2457,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
                 // Rotate sphere using the same sensitivity and world-space
                 // pre-multiplication as the one-finger pan() handler so the
                 // feel is identical regardless of which gesture is used.
-                float angleY = deltaX * ROTATION_SENSITIVITY;
-                float angleX =  deltaY * ROTATION_SENSITIVITY;
+                float dragSign = SphereMath.getDragRotationSign(inverseSphere);
+                float angleY = deltaX * ROTATION_SENSITIVITY * dragSign;
+                float angleX = deltaY * ROTATION_SENSITIVITY * dragSign;
 
                 tmpQuat.setFromAxis(Vector3.Y, (float) Math.toDegrees(angleY));
                 sphereRotation.mulLeft(tmpQuat);
@@ -2662,45 +2754,49 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             userInteracting = false;
         }
 
-        // ─── Update physics ─────────────────────────────────────────────
-        updatePhysics(delta);
+        boolean sphereActive = isSphereFeatureEnabled();
+        if (sphereActive) {
+            // ─── Update physics ─────────────────────────────────────────
+            updatePhysics(delta);
+            updateTiltCamera(delta);
 
-        // ─── Update page visibility ─────────────────────────────────────
-        updatePageVisibility(delta);
+            // ─── Update page visibility ─────────────────────────────────
+            updatePageVisibility(delta);
 
-        // ─── Advance launch animation ────────────────────────────────────
-        if (launchingNodeIdx >= 0) {
-            launchAnim = Math.min(1f, launchAnim + delta / LAUNCH_ANIM_DURATION);
-            if (launchAnim >= 1f) {
-                // Animation complete — fire the deferred launch.
-                final String pkg = pendingLaunchPkg;
-                if (pkg != null) {
-                    Gdx.app.postRunnable(() -> {
-                        AppFetcher.launchApp(context, pkg);
-                        if (activityMode && context instanceof android.app.Activity) {
-                            ((android.app.Activity) context).finish();
-                        }
-                    });
+            // ─── Advance launch animation ────────────────────────────────
+            if (launchingNodeIdx >= 0) {
+                launchAnim = Math.min(1f, launchAnim + delta / LAUNCH_ANIM_DURATION);
+                if (launchAnim >= 1f) {
+                    // Animation complete — fire the deferred launch.
+                    final String pkg = pendingLaunchPkg;
+                    if (pkg != null) {
+                        Gdx.app.postRunnable(() -> {
+                            AppFetcher.launchApp(context, pkg);
+                            if (activityMode && context instanceof android.app.Activity) {
+                                ((android.app.Activity) context).finish();
+                            }
+                        });
+                    }
+                    pendingLaunchPkg = null;
+                    launchingNodeIdx = -1;
+                    launchAnim = 0f;
+                    returnAnimPending = true;
                 }
-                pendingLaunchPkg = null;
-                launchingNodeIdx = -1;
-                launchAnim = 0f;
-                returnAnimPending = true;
             }
-        }
 
-        // ─── Advance return animation ────────────────────────────────────
-        // returnAnim drives sphere-back-in after a launch: 0→1 over RETURN_ANIM_DURATION.
-        if (returnAnim < 1f) {
-            returnAnim = Math.min(1f, returnAnim + delta / RETURN_ANIM_DURATION);
+            // ─── Advance return animation ────────────────────────────────
+            // returnAnim drives sphere-back-in after a launch: 0→1 over RETURN_ANIM_DURATION.
+            if (returnAnim < 1f) {
+                returnAnim = Math.min(1f, returnAnim + delta / RETURN_ANIM_DURATION);
+            }
+            // Compute per-frame easeOut scale and alpha from returnAnim (no allocations).
+            // easeOut(t) = 1 - (1-t)^2; gives fast-in, slow-settle feel.
+            float returnEased = 1f - (1f - returnAnim) * (1f - returnAnim);
+            // Scale: sphere starts at 0.85× and grows to 1.0×.
+            returnScaleFactor = 0.85f + 0.15f * returnEased;
+            // Alpha: sphere fades from fully invisible to fully opaque.
+            returnAlphaFactor = returnEased;
         }
-        // Compute per-frame easeOut scale and alpha from returnAnim (no allocations).
-        // easeOut(t) = 1 - (1-t)^2; gives fast-in, slow-settle feel.
-        float returnEased = 1f - (1f - returnAnim) * (1f - returnAnim);
-        // Scale: sphere starts at 0.85× and grows to 1.0×.
-        returnScaleFactor = 0.85f + 0.15f * returnEased;
-        // Alpha: sphere fades from fully invisible to fully opaque.
-        returnAlphaFactor = returnEased;
 
         // ─── Clear screen ───────────────────────────────────────────────
         // Fixed deep-navy clear color provides a consistent base for the
@@ -2721,10 +2817,10 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             renderBackground();
         }
 
-        boolean shouldDrawSphere = activityMode || pinnedGroupName != null || (permanentSphereEnabled && !MyWallpaperService.isActivityActive);
+        boolean shouldDrawSphere = sphereActive && (activityMode || pinnedGroupName != null || !MyWallpaperService.isActivityActive);
 
         // ─── Layer 2: Group Backdrop Meshes ─────────────────────────────
-        if (shouldDrawSphere && groupBackdrops != null && groupBackdrops.size > 0 && pageVisibility > 0.01f) {
+        if (shouldDrawSphere && !inverseSphere && groupBackdrops != null && groupBackdrops.size > 0 && pageVisibility > 0.01f) {
             renderGroupBackdrops();
         }
 
@@ -3013,7 +3109,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         // ─── Touch Overlay Update ──────────────────────────────────────────
         boolean isSysUiOpen = LauncherStateService.LauncherState.systemUiVisible 
             && (System.nanoTime() - LauncherStateService.LauncherState.updatedNanos) < 5_000_000_000L;
-        boolean interactive = (pageVisibility > 0.8f) && (returnAnim > 0.8f) && !isA11yDrawerOpenFresh() && !isPreviewMode && !isSysUiOpen && (wallpaperZoom < 0.05f);
+        boolean interactive = isSphereFeatureEnabled() && (pageVisibility > 0.8f) && (returnAnim > 0.8f) && !isA11yDrawerOpenFresh() && !isPreviewMode && !isSysUiOpen && (wallpaperZoom < 0.05f);
         int size = 0;
         int centerX = Gdx.graphics.getWidth() / 2;
         int centerY = Gdx.graphics.getHeight() / 2;
@@ -3265,13 +3361,27 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             Vector3 rotatedPos = getRotatedPosition(nodeIdx);
 
             // ─── Depth-based scale and alpha ─────────────────────────────
-            // Compute BEFORE scaling by pageVisibility (rotatedPos.z must be
-            // in the raw sphere-space range [-R, +R] for the formula to hold).
-            // Camera is at +Z; higher z = closer to camera = larger/brighter.
-            // Uses effectiveRadius so the depth formula matches actual node placement.
-            float nd = MathUtils.clamp((rotatedPos.z / effectiveRadius + 1f) * 0.5f, 0f, 1f);
-            float depthScale = 0.5f + 0.5f * nd;    // far icons half size
-            float depthAlpha = 0.35f + 0.65f * nd;  // far icons dimmed
+            float depthScale;
+            float depthAlpha;
+            if (inverseSphere) {
+                float forwardDot = SphereMath.computeForwardDot(
+                        rotatedPos.x, rotatedPos.y, rotatedPos.z,
+                        camera.direction.x, camera.direction.y, camera.direction.z,
+                        effectiveRadius);
+                if (!SphereMath.isInverseIconVisible(forwardDot)) {
+                    continue;
+                }
+                depthScale = SphereMath.computeInverseDepthScale(forwardDot);
+                depthAlpha = SphereMath.computeInverseEdgeAlpha(forwardDot);
+            } else {
+                // Compute BEFORE scaling by pageVisibility (rotatedPos.z must be
+                // in the raw sphere-space range [-R, +R] for the formula to hold).
+                // Camera is at +Z; higher z = closer to camera = larger/brighter.
+                // Uses effectiveRadius so the depth formula matches actual node placement.
+                float nd = MathUtils.clamp((rotatedPos.z / effectiveRadius + 1f) * 0.5f, 0f, 1f);
+                depthScale = 0.5f + 0.5f * nd;    // far icons half size
+                depthAlpha = 0.35f + 0.65f * nd;  // far icons dimmed
+            }
 
             // ─── Per-icon launch animation multipliers ───────────────────
             // isLaunching: only true for the icon whose index matches launchingNodeIdx.
@@ -3650,6 +3760,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
     }
 
     public boolean isOverlayInteractive() {
+        if (!isSphereFeatureEnabled()) return false;
         if (isPreviewMode) return false;
         if (pageVisibility < 0.5f) return false;
         if (returnAnim < 0.5f) return false;
@@ -3672,6 +3783,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
      */
     public boolean performTapLaunch(float x, float y) {
         Log.d(TAG, "performTapLaunch called at raw (" + x + ", " + y + ")");
+        if (!isSphereFeatureEnabled()) {
+            return false;
+        }
         if (!isOverlayInteractive()) {
             Log.d(TAG, "performTapLaunch: isOverlayInteractive returned false (pageVis=" + pageVisibility + ", returnAnim=" + returnAnim + ", zoom=" + wallpaperZoom + ")");
             return false;
@@ -3680,6 +3794,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             final float fx = x;
             final float fy = y;
             Gdx.app.postRunnable(() -> {
+                if (!isSphereFeatureEnabled()) {
+                    return;
+                }
                 if (isA11yDrawerOpenFresh()) {
                     Log.d(TAG, "performTapLaunch: suppressed by a11y drawer open");
                     return;
@@ -3713,6 +3830,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
      * @return   {@code true} if an app was launched, {@code false} otherwise
      */
     private boolean raycastAndLaunch(float x, float y) {
+        if (!isSphereFeatureEnabled()) return false;
         if (appNodes == null || appNodes.isEmpty()) return false;
 
         // ─── Ignore taps when sphere is mostly invisible ──────────────
@@ -3747,6 +3865,16 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
 
         for (int i = 0; i < appNodes.size(); i++) {
             Vector3 rotatedPos = getRotatedPosition(i);
+
+            if (inverseSphere) {
+                float forwardDot = SphereMath.computeForwardDot(
+                        rotatedPos.x, rotatedPos.y, rotatedPos.z,
+                        camera.direction.x, camera.direction.y, camera.direction.z,
+                        effectiveRadius);
+                if (!SphereMath.isInverseIconVisible(forwardDot)) {
+                    continue;
+                }
+            }
 
             if (Intersector.intersectRaySphere(pickRay, rotatedPos, hitRadius, tmpVec)) {
                 // Squared distance avoids sqrt per node.
@@ -3822,6 +3950,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
      * @param y  Surface-relative Y coordinate in pixels (top-left origin)
      */
     public void onWallpaperTapCommand(int x, int y) {
+        if (!isSphereFeatureEnabled()) {
+            return;
+        }
         // ─── Preview isolation: ignore commands from the preview engine ───
         // One UI fires android.wallpaper.tap on every finger-up in preview,
         // including releases of rotation drags.  More critically, allowing a
@@ -3848,6 +3979,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         final float fx = x;
         final float fy = y;
         Gdx.app.postRunnable(() -> {
+            if (!isSphereFeatureEnabled()) {
+                return;
+            }
             // Safety guard: if the accessibility service says the drawer is
             // open (fresh), suppress this tap to avoid launching through overlay.
             if (isA11yDrawerOpenFresh()) {
@@ -3970,6 +4104,101 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             idleTimer = IDLE_DELAY;
             idleBlend = 1f;
         }
+        updateTiltSensorRegistration();
+    }
+
+    private void updateCameraForCurrentMode(float vpW, float vpH) {
+        if (camera == null) return;
+        camera.fieldOfView = SphereMath.getFovDegrees(inverseSphere);
+        if (inverseSphere) {
+            sphereScale = 1.0f;
+            baseCamPos.set(0f, 0f, 0f);
+            camera.far = Math.max(100f, sphereRadius * 2f + 10f);
+        } else {
+            float[] dxDyScale = new float[3];
+            getActivePositionAndScale(dxDyScale);
+            float dx = dxDyScale[0];
+            float dy = dxDyScale[1];
+            float scale = dxDyScale[2];
+            sphereScale = scale;
+            float camDist = computeCameraDistance(vpW, vpH) / scale;
+            baseCamPos.set(-dx, -dy, camDist);
+            camera.far = 100f;
+        }
+        applyTiltToCamera();
+    }
+
+    private void updateTiltCamera(float delta) {
+        if (!tiltToLookEnabled || !sensorRegistered || !hasTiltBaseline) {
+            return;
+        }
+        if (userInteracting) {
+            // Re-anchor neutral posture while user is actively dragging
+            tiltBaselineQuat.slerp(rawSensorQuat, Math.min(1f, delta * 2.0f));
+            return;
+        }
+        if (revertActive || launchingNodeIdx >= 0) {
+            return;
+        }
+        if (Math.abs(tiltSpinX) > 0.001f || Math.abs(tiltSpinY) > 0.001f) {
+            float dragSign = SphereMath.getDragRotationSign(inverseSphere);
+            float maxRadPerSec = SphereMath.TILT_MAX_SPIN_RAD_PER_SEC * rotationSpeedFactor;
+            float degY = (float) Math.toDegrees(tiltSpinY * maxRadPerSec * delta * dragSign);
+            float degX = (float) Math.toDegrees(-tiltSpinX * maxRadPerSec * delta * dragSign);
+
+            if (Math.abs(degY) > 1e-4f) {
+                tmpQuat.setFromAxis(Vector3.Y, degY);
+                sphereRotation.mulLeft(tmpQuat);
+            }
+            if (Math.abs(degX) > 1e-4f) {
+                tmpQuat.setFromAxis(Vector3.X, degX);
+                sphereRotation.mulLeft(tmpQuat);
+            }
+            // Suppress idle auto-spin while actively tilting so it spins only in the tilted direction
+            idleTimer = 0f;
+            idleBlend = 0f;
+        }
+    }
+
+    private void applyTiltToCamera() {
+        if (camera == null) return;
+        if (inverseSphere) {
+            camera.position.set(0f, 0f, 0f);
+            camera.direction.set(0f, 0f, -1f);
+            camera.up.set(0f, 1f, 0f);
+        } else {
+            camera.position.set(baseCamPos.x, baseCamPos.y, baseCamPos.z);
+            camera.up.set(0f, 1f, 0f);
+            camera.lookAt(baseCamPos.x, baseCamPos.y, 0f);
+        }
+        camera.update();
+    }
+
+    private void updateTiltSensorRegistration() {
+        boolean shouldListen = tiltToLookEnabled && isVisible && isSphereFeatureEnabled();
+        if (shouldListen && !sensorRegistered) {
+            if (sensorManager == null) {
+                sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
+                if (sensorManager != null) {
+                    rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+                }
+            }
+            if (sensorManager != null && rotationSensor != null) {
+                hasTiltBaseline = false;
+                tiltSpinX = 0f;
+                tiltSpinY = 0f;
+                sensorRegistered = sensorManager.registerListener(
+                        tiltSensorListener, rotationSensor, SensorManager.SENSOR_DELAY_GAME);
+            }
+        } else if (!shouldListen && sensorRegistered) {
+            if (sensorManager != null) {
+                sensorManager.unregisterListener(tiltSensorListener);
+            }
+            sensorRegistered = false;
+            hasTiltBaseline = false;
+            tiltSpinX = 0f;
+            tiltSpinY = 0f;
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -3988,18 +4217,10 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             // after an orientation change the binding dimension may flip, so we
             // always recalculate to keep the sphere+icons inside the screen.
             if (width > 0 && height > 0) {
-                float[] dxDyScale = new float[3];
-                getActivePositionAndScale(dxDyScale);
-                float dx = dxDyScale[0];
-                float dy = dxDyScale[1];
-                float scale = dxDyScale[2];
-                sphereScale = scale;
-                
-                float camDist = computeCameraDistance(width, height) / scale;
-                camera.position.set(-dx, -dy, camDist);
-                camera.lookAt(-dx, -dy, 0f);
+                updateCameraForCurrentMode(width, height);
+            } else {
+                camera.update();
             }
-            camera.update();
         }
 
         Log.i(TAG, "Resized to " + width + "x" + height);
@@ -4012,6 +4233,11 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         // cycle (the paired finger-up events are dropped when the window loses focus).
         pinchActive = false;
         userInteracting = false;
+        if (sensorRegistered && sensorManager != null) {
+            sensorManager.unregisterListener(tiltSensorListener);
+            sensorRegistered = false;
+            hasTiltBaseline = false;
+        }
         Log.d(TAG, "Paused");
     }
 
@@ -4027,6 +4253,10 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
     @Override
     public void dispose() {
         Log.i(TAG, "Disposing SphereEngine...");
+        if (sensorRegistered && sensorManager != null) {
+            sensorManager.unregisterListener(tiltSensorListener);
+            sensorRegistered = false;
+        }
 
         // ─── Unregister preference listener ────────────────────────────
         // Must be unregistered explicitly — SharedPreferences.WeakHashMap will

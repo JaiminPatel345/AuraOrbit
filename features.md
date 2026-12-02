@@ -1,6 +1,14 @@
-# 🌟 AuraOrbit: Comprehensive Feature Guide (v3.0.0)
+# 🌟 AuraOrbit: Comprehensive Feature Guide (v3.1.0)
+
+> **NEW in v3.1.0:** Added **Inverse Sphere** inside-out full-screen view and **Tilt-to-Look** continuous phone-tilt rotation.
 
 AuraOrbit is packed with advanced features that bridge standard Android UI concepts with a high-performance 3D rendering pipeline. This guide covers every feature available in the app.
+
+## 🌀 NEW in v3.1.0: Inverse Sphere & Tilt-to-Look
+- **Inverse Sphere (Inside-Out Full-Screen View):** Places the 3D camera at the center of the sphere looking outward. Icons near the top, bottom, and edges appear closer and larger while center icons appear farther away, rear icons behind you are culled, group backdrops are hidden, and full-screen widgets provide a top-right `X` close button. Configurable independently for Permanent Sphere and each Widget.
+- **Tilt-to-Look (Joystick-Style Phone Tilt):** Uses Android's `TYPE_ROTATION_VECTOR` sensor (zero extra permissions) to continuously spin the sphere in the direction you tilt your phone past a `5°` deadzone, stopping when you return to neutral. Controlled by a global master toggle on the Dashboard plus per-widget and Permanent Sphere toggles.
+
+<img src="docs/images/inverse-sphere.jpg" alt="Inverse Sphere Mode" width="300">
 
 ## 📱 Live Wallpaper Engine
 The core of AuraOrbit is a fully interactive, GPU-accelerated live wallpaper.
@@ -41,7 +49,7 @@ Don't want it as a wallpaper? Run it as a standalone app.
 - **Instant Loading:** App icons and bitmaps are cached in memory. When you launch Sphere Mode, the engine skips the heavy `PackageManager` rasterization process and loads instantly.
 
 ## ⚙️ Configuration & Dashboard
-- **App Version Display:** Home dashboard displays the active app version (`v3.0.0`).
+- **App Version Display:** Home dashboard displays the active app version (`v3.1.0`).
 - **Engine Tuning:** Customize icon sizes and target framerate (30/60/90/120 FPS) directly from the app settings.
 - **Direct App Launching:** Uses accurate 3D raycasting (`Camera.getPickRay()`) directly on the 3D canvas to launch apps when tapped.
 - **No Storage Permissions Needed:** Background images use modern `ACTION_PICK_IMAGES` URI grants.
