@@ -105,4 +105,13 @@ public class SphereMathTest {
         assertEquals(0f, out[0], EPS);
         assertEquals(0f, out[1], EPS);
     }
+
+    @Test
+    public void sphereFeatureEnabled_respectsWallpaperToggleAndWidgetModes() {
+        assertFalse(SphereMath.isSphereFeatureEnabled(false, null, false));
+        assertTrue(SphereMath.isSphereFeatureEnabled(false, null, true));
+        assertTrue(SphereMath.isSphereFeatureEnabled(true, null, false));
+        assertTrue(SphereMath.isSphereFeatureEnabled(true, "Work", false));
+        assertTrue(SphereMath.isSphereFeatureEnabled(false, "Work", false));
+    }
 }

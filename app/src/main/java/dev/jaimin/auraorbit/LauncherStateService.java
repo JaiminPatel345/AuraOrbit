@@ -1,14 +1,20 @@
 package dev.jaimin.auraorbit;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.SharedPreferences;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import androidx.preference.PreferenceManager;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class LauncherStateService extends AccessibilityService {
     private static final String TAG = "LauncherStateService";
+
+    private SharedPreferences prefs;
+    private SharedPreferences.OnSharedPreferenceChangeListener prefListener;
+    private volatile boolean permanentSphereEnabled = false;
 
     private static final Pattern PAGE_PATTERN = Pattern.compile(
             "(?i)(?:page\\s+(\\d+)\\s+of\\s+(\\d+)|home\\s*screen\\s+(\\d+)\\s+of\\s+(\\d+))");
@@ -27,6 +33,18 @@ public class LauncherStateService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        prefs = PreferenceManager.getDefaultSharedPreferences(this);
+        permanentSphereEnabled = prefs.getBoolean(SphereMath.PREF_PERMANENT_SPHERE_ENABLED, false);
+        prefListener = (sharedPreferences, key) -> {
+            if (SphereMath.PREF_PERMANENT_SPHERE_ENABLED.equals(key)) {
+                permanentSphereEnabled = sharedPreferences.getBoolean(SphereMath.PREF_PERMANENT_SPHERE_ENABLED, false);
+                if (!permanentSphereEnabled) {
+                    LauncherState.drawerOpen = false;
+                    LauncherState.systemUiVisible = false;
+                }
+            }
+        };
+        prefs.registerOnSharedPreferenceChangeListener(prefListener);
         LauncherState.serviceConnected = true;
         LauncherState.updatedNanos = System.nanoTime();
         Log.d(TAG, "LauncherStateService connected successfully");
@@ -35,6 +53,11 @@ public class LauncherStateService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
+        if (!permanentSphereEnabled) {
+            LauncherState.drawerOpen = false;
+            LauncherState.systemUiVisible = false;
+            return;
+        }
 
         CharSequence packageNameSeq = event.getPackageName();
         CharSequence classNameSeq = event.getClassName();
@@ -129,12 +152,27 @@ public class LauncherStateService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
+        unregisterPrefListener();
         LauncherState.serviceConnected = false;
     }
 
     @Override
     public boolean onUnbind(android.content.Intent intent) {
+        unregisterPrefListener();
         LauncherState.serviceConnected = false;
         return super.onUnbind(intent);
+    }
+
+    @Override
+    public void onDestroy() {
+        unregisterPrefListener();
+        super.onDestroy();
+    }
+
+    private void unregisterPrefListener() {
+        if (prefs != null && prefListener != null) {
+            prefs.unregisterOnSharedPreferenceChangeListener(prefListener);
+            prefListener = null;
+        }
     }
 }

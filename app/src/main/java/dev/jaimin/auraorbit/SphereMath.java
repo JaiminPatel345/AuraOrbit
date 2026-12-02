@@ -7,6 +7,7 @@ package dev.jaimin.auraorbit;
  */
 public final class SphereMath {
 
+    public static final String PREF_PERMANENT_SPHERE_ENABLED = "pref_permanent_sphere_enabled";
     public static final String PREF_INVERSE_SPHERE = "pref_inverse_sphere";
     public static final String PREF_TILT_TO_LOOK_GLOBAL = "pref_tilt_to_look_global";
     public static final String PREF_TILT_TO_LOOK_PERMANENT = "pref_tilt_to_look_permanent";
@@ -22,6 +23,20 @@ public final class SphereMath {
     public static final float TILT_MAX_SPIN_RAD_PER_SEC = 2.4f;
 
     private SphereMath() {
+    }
+
+    /**
+     * Returns {@code true} when the 3D sphere subsystem (input, overlay,
+     * physics, tilt, icon loading, and raycast launching) should be active.
+     * Widgets ({@code activityMode}) and pinned group engines remain active
+     * regardless of {@code permanentSphereEnabled}; the regular live
+     * wallpaper engine is active only when {@code permanentSphereEnabled} is true.
+     */
+    public static boolean isSphereFeatureEnabled(
+            boolean activityMode,
+            String pinnedGroupName,
+            boolean permanentSphereEnabled) {
+        return activityMode || pinnedGroupName != null || permanentSphereEnabled;
     }
 
     /**

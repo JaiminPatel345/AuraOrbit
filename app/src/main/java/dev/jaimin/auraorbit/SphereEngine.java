@@ -193,7 +193,11 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
     private final boolean activityMode;
     public boolean applyPositionAndScale = false;
     private boolean touchStartedOutsideSphere = false;
-    private boolean permanentSphereEnabled = false;
+    private volatile boolean permanentSphereEnabled = false;
+
+    private boolean isSphereFeatureEnabled() {
+        return SphereMath.isSphereFeatureEnabled(activityMode, pinnedGroupName, permanentSphereEnabled);
+    }
 
     // ─── Camera & Rendering ─────────────────────────────────────────────
     private PerspectiveCamera camera;
@@ -827,6 +831,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             "pref_sphere_scale",
             "pref_sphere_position",
             "pref_gesture_capture_scale_percent",
+            SphereMath.PREF_PERMANENT_SPHERE_ENABLED,
             SphereMath.PREF_INVERSE_SPHERE,
             SphereMath.PREF_TILT_TO_LOOK_GLOBAL,
             SphereMath.PREF_TILT_TO_LOOK_PERMANENT
@@ -1311,31 +1316,46 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         gestureSnapshotValid = false;
         lastGestureEndNanos = Long.MIN_VALUE / 2;
 
-        boolean isFallback = false;
-        if (tempPackages != null && !tempPackages.isEmpty()) {
-            appNodes = AppFetcher.fetchAppsByPackages(context, tempPackages);
-        } else {
-            appNodes = AppFetcher.fetchSelectedApps(context, pinnedGroupName);
-        }
-        
-        if (appNodes.isEmpty()) {
-            java.util.List<android.content.pm.ResolveInfo> launchable = AppFetcher.getAllLaunchableApps(context);
-            java.util.List<String> pkgs = new java.util.ArrayList<>();
-            for (android.content.pm.ResolveInfo ri : launchable) {
-                if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
-                    pkgs.add(ri.activityInfo.packageName);
-                }
+        if (!isSphereFeatureEnabled()) {
+            if (decals != null) {
+                decals.clear();
             }
-            appNodes = AppFetcher.fetchAppsByPackages(context, pkgs);
-            isFallback = true;
-        }
+            appNodes = new java.util.ArrayList<>();
+            effectiveRadius = sphereRadius;
+            lastOverlayInteractive = false;
+            lastOverlaySize = 0;
+            if (LauncherStateService.LauncherState.serviceConnected) {
+                LauncherStateService.updateOverlayState(false, 0);
+            }
+            if (!activityMode && context instanceof MyWallpaperService) {
+                ((MyWallpaperService) context).updateOverlay(false, 0, 0, 0);
+            }
+        } else {
+            boolean isFallback = false;
+            if (tempPackages != null && !tempPackages.isEmpty()) {
+                appNodes = AppFetcher.fetchAppsByPackages(context, tempPackages);
+            } else {
+                appNodes = AppFetcher.fetchSelectedApps(context, pinnedGroupName);
+            }
 
-        
-        distributeNodesOnSphere();
-        createDecals();
-        // if (pinnedGroupName == null) {
-        //     buildGroupBackdrops();
-        // }
+            if (appNodes.isEmpty()) {
+                java.util.List<android.content.pm.ResolveInfo> launchable = AppFetcher.getAllLaunchableApps(context);
+                java.util.List<String> pkgs = new java.util.ArrayList<>();
+                for (android.content.pm.ResolveInfo ri : launchable) {
+                    if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                        pkgs.add(ri.activityInfo.packageName);
+                    }
+                }
+                appNodes = AppFetcher.fetchAppsByPackages(context, pkgs);
+                isFallback = true;
+            }
+
+            distributeNodesOnSphere();
+            createDecals();
+            // if (pinnedGroupName == null) {
+            //     buildGroupBackdrops();
+            // }
+        }
 
         // ─── Reload background: custom photo > system wallpaper mirror > gradient ──
         //
@@ -2051,6 +2071,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
      * flag is always consistent with the actual touch state.
      */
     private boolean shouldIgnoreInput() {
+        if (!isSphereFeatureEnabled()) {
+            return true;
+        }
         if (activityMode) {
             return false;
         }
@@ -2731,46 +2754,49 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             userInteracting = false;
         }
 
-        // ─── Update physics ─────────────────────────────────────────────
-        updatePhysics(delta);
-        updateTiltCamera(delta);
+        boolean sphereActive = isSphereFeatureEnabled();
+        if (sphereActive) {
+            // ─── Update physics ─────────────────────────────────────────
+            updatePhysics(delta);
+            updateTiltCamera(delta);
 
-        // ─── Update page visibility ─────────────────────────────────────
-        updatePageVisibility(delta);
+            // ─── Update page visibility ─────────────────────────────────
+            updatePageVisibility(delta);
 
-        // ─── Advance launch animation ────────────────────────────────────
-        if (launchingNodeIdx >= 0) {
-            launchAnim = Math.min(1f, launchAnim + delta / LAUNCH_ANIM_DURATION);
-            if (launchAnim >= 1f) {
-                // Animation complete — fire the deferred launch.
-                final String pkg = pendingLaunchPkg;
-                if (pkg != null) {
-                    Gdx.app.postRunnable(() -> {
-                        AppFetcher.launchApp(context, pkg);
-                        if (activityMode && context instanceof android.app.Activity) {
-                            ((android.app.Activity) context).finish();
-                        }
-                    });
+            // ─── Advance launch animation ────────────────────────────────
+            if (launchingNodeIdx >= 0) {
+                launchAnim = Math.min(1f, launchAnim + delta / LAUNCH_ANIM_DURATION);
+                if (launchAnim >= 1f) {
+                    // Animation complete — fire the deferred launch.
+                    final String pkg = pendingLaunchPkg;
+                    if (pkg != null) {
+                        Gdx.app.postRunnable(() -> {
+                            AppFetcher.launchApp(context, pkg);
+                            if (activityMode && context instanceof android.app.Activity) {
+                                ((android.app.Activity) context).finish();
+                            }
+                        });
+                    }
+                    pendingLaunchPkg = null;
+                    launchingNodeIdx = -1;
+                    launchAnim = 0f;
+                    returnAnimPending = true;
                 }
-                pendingLaunchPkg = null;
-                launchingNodeIdx = -1;
-                launchAnim = 0f;
-                returnAnimPending = true;
             }
-        }
 
-        // ─── Advance return animation ────────────────────────────────────
-        // returnAnim drives sphere-back-in after a launch: 0→1 over RETURN_ANIM_DURATION.
-        if (returnAnim < 1f) {
-            returnAnim = Math.min(1f, returnAnim + delta / RETURN_ANIM_DURATION);
+            // ─── Advance return animation ────────────────────────────────
+            // returnAnim drives sphere-back-in after a launch: 0→1 over RETURN_ANIM_DURATION.
+            if (returnAnim < 1f) {
+                returnAnim = Math.min(1f, returnAnim + delta / RETURN_ANIM_DURATION);
+            }
+            // Compute per-frame easeOut scale and alpha from returnAnim (no allocations).
+            // easeOut(t) = 1 - (1-t)^2; gives fast-in, slow-settle feel.
+            float returnEased = 1f - (1f - returnAnim) * (1f - returnAnim);
+            // Scale: sphere starts at 0.85× and grows to 1.0×.
+            returnScaleFactor = 0.85f + 0.15f * returnEased;
+            // Alpha: sphere fades from fully invisible to fully opaque.
+            returnAlphaFactor = returnEased;
         }
-        // Compute per-frame easeOut scale and alpha from returnAnim (no allocations).
-        // easeOut(t) = 1 - (1-t)^2; gives fast-in, slow-settle feel.
-        float returnEased = 1f - (1f - returnAnim) * (1f - returnAnim);
-        // Scale: sphere starts at 0.85× and grows to 1.0×.
-        returnScaleFactor = 0.85f + 0.15f * returnEased;
-        // Alpha: sphere fades from fully invisible to fully opaque.
-        returnAlphaFactor = returnEased;
 
         // ─── Clear screen ───────────────────────────────────────────────
         // Fixed deep-navy clear color provides a consistent base for the
@@ -2791,7 +2817,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             renderBackground();
         }
 
-        boolean shouldDrawSphere = activityMode || pinnedGroupName != null || (permanentSphereEnabled && !MyWallpaperService.isActivityActive);
+        boolean shouldDrawSphere = sphereActive && (activityMode || pinnedGroupName != null || !MyWallpaperService.isActivityActive);
 
         // ─── Layer 2: Group Backdrop Meshes ─────────────────────────────
         if (shouldDrawSphere && !inverseSphere && groupBackdrops != null && groupBackdrops.size > 0 && pageVisibility > 0.01f) {
@@ -3083,7 +3109,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         // ─── Touch Overlay Update ──────────────────────────────────────────
         boolean isSysUiOpen = LauncherStateService.LauncherState.systemUiVisible 
             && (System.nanoTime() - LauncherStateService.LauncherState.updatedNanos) < 5_000_000_000L;
-        boolean interactive = (pageVisibility > 0.8f) && (returnAnim > 0.8f) && !isA11yDrawerOpenFresh() && !isPreviewMode && !isSysUiOpen && (wallpaperZoom < 0.05f);
+        boolean interactive = isSphereFeatureEnabled() && (pageVisibility > 0.8f) && (returnAnim > 0.8f) && !isA11yDrawerOpenFresh() && !isPreviewMode && !isSysUiOpen && (wallpaperZoom < 0.05f);
         int size = 0;
         int centerX = Gdx.graphics.getWidth() / 2;
         int centerY = Gdx.graphics.getHeight() / 2;
@@ -3734,6 +3760,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
     }
 
     public boolean isOverlayInteractive() {
+        if (!isSphereFeatureEnabled()) return false;
         if (isPreviewMode) return false;
         if (pageVisibility < 0.5f) return false;
         if (returnAnim < 0.5f) return false;
@@ -3756,6 +3783,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
      */
     public boolean performTapLaunch(float x, float y) {
         Log.d(TAG, "performTapLaunch called at raw (" + x + ", " + y + ")");
+        if (!isSphereFeatureEnabled()) {
+            return false;
+        }
         if (!isOverlayInteractive()) {
             Log.d(TAG, "performTapLaunch: isOverlayInteractive returned false (pageVis=" + pageVisibility + ", returnAnim=" + returnAnim + ", zoom=" + wallpaperZoom + ")");
             return false;
@@ -3764,6 +3794,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             final float fx = x;
             final float fy = y;
             Gdx.app.postRunnable(() -> {
+                if (!isSphereFeatureEnabled()) {
+                    return;
+                }
                 if (isA11yDrawerOpenFresh()) {
                     Log.d(TAG, "performTapLaunch: suppressed by a11y drawer open");
                     return;
@@ -3797,6 +3830,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
      * @return   {@code true} if an app was launched, {@code false} otherwise
      */
     private boolean raycastAndLaunch(float x, float y) {
+        if (!isSphereFeatureEnabled()) return false;
         if (appNodes == null || appNodes.isEmpty()) return false;
 
         // ─── Ignore taps when sphere is mostly invisible ──────────────
@@ -3916,6 +3950,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
      * @param y  Surface-relative Y coordinate in pixels (top-left origin)
      */
     public void onWallpaperTapCommand(int x, int y) {
+        if (!isSphereFeatureEnabled()) {
+            return;
+        }
         // ─── Preview isolation: ignore commands from the preview engine ───
         // One UI fires android.wallpaper.tap on every finger-up in preview,
         // including releases of rotation drags.  More critically, allowing a
@@ -3942,6 +3979,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         final float fx = x;
         final float fy = y;
         Gdx.app.postRunnable(() -> {
+            if (!isSphereFeatureEnabled()) {
+                return;
+            }
             // Safety guard: if the accessibility service says the drawer is
             // open (fresh), suppress this tap to avoid launching through overlay.
             if (isA11yDrawerOpenFresh()) {
@@ -4135,7 +4175,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
     }
 
     private void updateTiltSensorRegistration() {
-        boolean shouldListen = tiltToLookEnabled && isVisible && (activityMode || permanentSphereEnabled);
+        boolean shouldListen = tiltToLookEnabled && isVisible && isSphereFeatureEnabled();
         if (shouldListen && !sensorRegistered) {
             if (sensorManager == null) {
                 sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
