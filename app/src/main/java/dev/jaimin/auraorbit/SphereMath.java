@@ -8,6 +8,8 @@ package dev.jaimin.auraorbit;
 public final class SphereMath {
 
     public static final String PREF_INVERSE_SPHERE = "pref_inverse_sphere";
+    public static final String PREF_TILT_TO_LOOK_GLOBAL = "pref_tilt_to_look_global";
+    public static final String PREF_TILT_TO_LOOK_PERMANENT = "pref_tilt_to_look_permanent";
 
     public static final float NORMAL_FOV_DEGREES = 67f;
     public static final float INVERSE_FOV_DEGREES = 118f;
@@ -15,7 +17,20 @@ public final class SphereMath {
     public static final float INVERSE_CULL_DOT = 0.05f;
     public static final float INVERSE_FADE_END_DOT = 0.25f;
 
+    public static final float TILT_DEADZONE_DEG = 5f;
+    public static final float TILT_FULL_ANGLE_DEG = 35f;
+    public static final float TILT_MAX_SPIN_RAD_PER_SEC = 2.4f;
+
     private SphereMath() {
+    }
+
+    /**
+     * Resolves whether Tilt-to-Look is active for a sphere using master
+     * kill-switch semantics: global OFF disables tilt everywhere; global ON
+     * defers to the sphere's own toggle.
+     */
+    public static boolean isTiltToLookEffective(boolean globalMasterEnabled, boolean sphereEnabled) {
+        return globalMasterEnabled && sphereEnabled;
     }
 
     /**
@@ -79,5 +94,64 @@ public final class SphereMath {
     public static float computeInverseDepthScale(float forwardDot) {
         float clamped = Math.max(INVERSE_CULL_DOT, Math.min(1f, forwardDot));
         return clamped * (1.05f - 0.50f * clamped);
+    }
+
+    /**
+     * Computes normalized joystick-style tilt spin rates {@code [spinX, spinY]}
+     * in {@code [-1, 1]} from the relative rotation {@code current * conj(baseline)}.
+     * Tilting within {@link #TILT_DEADZONE_DEG} returns 0 so slight hand tremor
+     * does not drift the sphere; holding a tilt past the deadzone produces a
+     * continuous spin rate up to {@link #TILT_FULL_ANGLE_DEG}.
+     */
+    public static void computeTiltSpinRates(
+            float curX, float curY, float curZ, float curW,
+            float baseX, float baseY, float baseZ, float baseW,
+            float[] outSpinXy) {
+        // qDelta = current * conj(baseline)
+        float bx = -baseX;
+        float by = -baseY;
+        float bz = -baseZ;
+        float bw = baseW;
+
+        float dx = curW * bx + curX * bw + curY * bz - curZ * by;
+        float dy = curW * by - curX * bz + curY * bw + curZ * bx;
+        float dz = curW * bz + curX * by - curY * bx + curZ * bw;
+        float dw = curW * bw - curX * bx - curY * by - curZ * bz;
+
+        float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz + dw * dw);
+        if (len < 1e-6f) {
+            outSpinXy[0] = 0f;
+            outSpinXy[1] = 0f;
+            return;
+        }
+        dx /= len;
+        dy /= len;
+        dw /= len;
+
+        // Shortest-path hemisphere
+        if (dw < 0f) {
+            dx = -dx;
+            dy = -dy;
+        }
+
+        // Axis-angle approximation for X (pitch) and Y (left/right tilt) in degrees
+        float pitchDeg = (float) Math.toDegrees(2.0 * Math.asin(Math.max(-1f, Math.min(1f, dx))));
+        float bankDeg = (float) Math.toDegrees(2.0 * Math.asin(Math.max(-1f, Math.min(1f, dy))));
+
+        outSpinXy[0] = applyTiltDeadzone(pitchDeg, TILT_DEADZONE_DEG, TILT_FULL_ANGLE_DEG);
+        outSpinXy[1] = applyTiltDeadzone(bankDeg, TILT_DEADZONE_DEG, TILT_FULL_ANGLE_DEG);
+    }
+
+    /**
+     * Maps an angle in degrees through a deadzone and saturates at {@code fullDeg},
+     * returning a signed value in {@code [-1, 1]}.
+     */
+    public static float applyTiltDeadzone(float angleDeg, float deadzoneDeg, float fullDeg) {
+        float abs = Math.abs(angleDeg);
+        if (abs <= deadzoneDeg || fullDeg <= deadzoneDeg) {
+            return 0f;
+        }
+        float norm = Math.min(1f, (abs - deadzoneDeg) / (fullDeg - deadzoneDeg));
+        return angleDeg >= 0f ? norm : -norm;
     }
 }

@@ -135,6 +135,15 @@ public class PermanentSphereFragment extends Fragment {
         }
         updateSpherePositionStatus();
 
+        // Tilt-to-Look switch (Permanent Sphere)
+        MaterialSwitch switchTilt = view.findViewById(R.id.switch_tilt_to_look_permanent);
+        if (switchTilt != null) {
+            switchTilt.setChecked(prefs.getBoolean(dev.jaimin.auraorbit.SphereMath.PREF_TILT_TO_LOOK_PERMANENT, true));
+            switchTilt.setOnCheckedChangeListener((buttonView, isChecked) ->
+                prefs.edit().putBoolean(dev.jaimin.auraorbit.SphereMath.PREF_TILT_TO_LOOK_PERMANENT, isChecked).apply()
+            );
+        }
+
         // Device Wallpaper
         tvBackgroundStatus = view.findViewById(R.id.tv_wallpaper_status);
         updateBackgroundStatus();

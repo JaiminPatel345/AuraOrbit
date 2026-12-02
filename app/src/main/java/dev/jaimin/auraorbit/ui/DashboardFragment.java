@@ -119,6 +119,15 @@ public class DashboardFragment extends Fragment {
             });
         }
 
+        // Tilt-to-Look (Global Master Switch)
+        MaterialSwitch switchTiltGlobal = view.findViewById(R.id.switch_tilt_to_look_global);
+        if (switchTiltGlobal != null) {
+            switchTiltGlobal.setChecked(prefs.getBoolean(dev.jaimin.auraorbit.SphereMath.PREF_TILT_TO_LOOK_GLOBAL, true));
+            switchTiltGlobal.setOnCheckedChangeListener((buttonView, isChecked) ->
+                prefs.edit().putBoolean(dev.jaimin.auraorbit.SphereMath.PREF_TILT_TO_LOOK_GLOBAL, isChecked).apply()
+            );
+        }
+
         // GitHub link
         view.findViewById(R.id.btn_github).setOnClickListener(v -> {
             android.content.Intent browserIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/JaiminPatel345/AuraOrbit"));

@@ -133,6 +133,7 @@ public class WidgetEditFragment extends Fragment {
     private boolean isTransparent = false;
     private boolean isUseThemeColor = true;
     private boolean isInverseSphere = false;
+    private boolean isTiltToLook = true;
     private int customIconSize = 50;
     private int customSpeed = 100;
     private String customFps = "120";
@@ -329,6 +330,7 @@ public class WidgetEditFragment extends Fragment {
             isTransparent = prefs.getBoolean("pref_widget_transparent_" + originalWidgetName, false);
             isUseThemeColor = prefs.getBoolean("pref_widget_use_theme_color_" + originalWidgetName, true);
             isInverseSphere = prefs.getBoolean(dev.jaimin.auraorbit.SphereMath.PREF_INVERSE_SPHERE + "_" + originalWidgetName, false);
+            isTiltToLook = prefs.getBoolean("pref_tilt_to_look_" + originalWidgetName, true);
             customIconSize = prefs.getInt("pref_icon_size_" + originalWidgetName, prefs.getInt("pref_icon_size", 50));
             customSpeed = prefs.getInt("pref_rotation_speed_" + originalWidgetName, prefs.getInt("pref_rotation_speed", 100));
             customFps = prefs.getString("pref_target_fps_" + originalWidgetName, prefs.getString("pref_target_fps", "120"));
@@ -530,6 +532,12 @@ public class WidgetEditFragment extends Fragment {
                 btnSpherePosition.setAlpha(isChecked ? 0.45f : 1.0f);
                 updateSpherePositionStatus();
             });
+        }
+
+        com.google.android.material.materialswitch.MaterialSwitch switchTiltToLook = root.findViewById(R.id.switch_widget_tilt_to_look);
+        if (switchTiltToLook != null) {
+            switchTiltToLook.setChecked(isTiltToLook);
+            switchTiltToLook.setOnCheckedChangeListener((buttonView, isChecked) -> isTiltToLook = isChecked);
         }
 
         updateSpherePositionStatus();
@@ -1149,6 +1157,7 @@ public class WidgetEditFragment extends Fragment {
             boolean oldTransparent = prefs.getBoolean("pref_widget_transparent_" + originalWidgetName, false);
             boolean oldUseTheme = prefs.getBoolean("pref_widget_use_theme_color_" + originalWidgetName, true);
             boolean oldInverse = prefs.getBoolean(dev.jaimin.auraorbit.SphereMath.PREF_INVERSE_SPHERE + "_" + originalWidgetName, false);
+            boolean oldTilt = prefs.getBoolean("pref_tilt_to_look_" + originalWidgetName, true);
             int oldIconSize = prefs.getInt("pref_icon_size_" + originalWidgetName, prefs.getInt("pref_icon_size", 50));
             int oldSpeed = prefs.getInt("pref_rotation_speed_" + originalWidgetName, prefs.getInt("pref_rotation_speed", 100));
             String oldFps = prefs.getString("pref_target_fps_" + originalWidgetName, prefs.getString("pref_target_fps", "120"));
@@ -1176,6 +1185,7 @@ public class WidgetEditFragment extends Fragment {
                 .remove("pref_widget_transparent_" + originalWidgetName)
                 .remove("pref_widget_use_theme_color_" + originalWidgetName)
                 .remove(dev.jaimin.auraorbit.SphereMath.PREF_INVERSE_SPHERE + "_" + originalWidgetName)
+                .remove("pref_tilt_to_look_" + originalWidgetName)
                 .remove("pref_icon_size_" + originalWidgetName)
                 .remove("pref_rotation_speed_" + originalWidgetName)
                 .remove("pref_target_fps_" + originalWidgetName)
@@ -1190,6 +1200,7 @@ public class WidgetEditFragment extends Fragment {
                 .putBoolean("pref_widget_transparent_" + newName, oldTransparent)
                 .putBoolean("pref_widget_use_theme_color_" + newName, oldUseTheme)
                 .putBoolean(dev.jaimin.auraorbit.SphereMath.PREF_INVERSE_SPHERE + "_" + newName, oldInverse)
+                .putBoolean("pref_tilt_to_look_" + newName, oldTilt)
                 .putInt("pref_icon_size_" + newName, oldIconSize)
                 .putInt("pref_rotation_speed_" + newName, oldSpeed)
                 .putString("pref_target_fps_" + newName, oldFps)
@@ -1231,6 +1242,7 @@ public class WidgetEditFragment extends Fragment {
             .putBoolean("pref_widget_transparent_" + newName, isTransparent)
             .putBoolean("pref_widget_use_theme_color_" + newName, isUseThemeColor)
             .putBoolean(dev.jaimin.auraorbit.SphereMath.PREF_INVERSE_SPHERE + "_" + newName, isInverseSphere)
+            .putBoolean("pref_tilt_to_look_" + newName, isTiltToLook)
             .putInt("pref_icon_size_" + newName, customIconSize)
             .putInt("pref_rotation_speed_" + newName, customSpeed)
             .putString("pref_target_fps_" + newName, customFps);

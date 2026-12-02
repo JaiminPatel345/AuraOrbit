@@ -2,6 +2,10 @@ package dev.jaimin.auraorbit;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.util.Log;
 
 import androidx.preference.PreferenceManager;
@@ -240,7 +244,53 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
     private float rotationSpeedFactor;     // Multiplier for auto-spin and fling
     private float sphereScale = 1.0f;      // Custom size multiplier from position editor
     private boolean inverseSphere = false; // Inside-out full-screen view
+    private boolean tiltToLookEnabled = true;
+
+    // ─── Tilt-to-Look sensor state (TYPE_ROTATION_VECTOR, no permissions) ─
+    private SensorManager sensorManager;
+    private Sensor rotationSensor;
+    private boolean sensorRegistered = false;
+    private boolean hasTiltBaseline = false;
+    private final Quaternion rawSensorQuat = new Quaternion();
+    private final Quaternion tiltBaselineQuat = new Quaternion();
+    private final float[] tiltRotMatrix = new float[9];
+    private final float[] tiltSpinOut = new float[2];
+    private float tiltSpinX = 0f;
+    private float tiltSpinY = 0f;
     private final Vector3 baseCamPos = new Vector3();
+
+    private final SensorEventListener tiltSensorListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (event.sensor.getType() != Sensor.TYPE_ROTATION_VECTOR || !tiltToLookEnabled) {
+                return;
+            }
+            SensorManager.getRotationMatrixFromVector(tiltRotMatrix, event.values);
+            rawSensorQuat.setFromAxes(
+                    tiltRotMatrix[0], tiltRotMatrix[1], tiltRotMatrix[2],
+                    tiltRotMatrix[3], tiltRotMatrix[4], tiltRotMatrix[5],
+                    tiltRotMatrix[6], tiltRotMatrix[7], tiltRotMatrix[8]
+            );
+            if (!hasTiltBaseline) {
+                tiltBaselineQuat.set(rawSensorQuat);
+                tiltSpinX = 0f;
+                tiltSpinY = 0f;
+                hasTiltBaseline = true;
+                return;
+            }
+            SphereMath.computeTiltSpinRates(
+                    rawSensorQuat.x, rawSensorQuat.y, rawSensorQuat.z, rawSensorQuat.w,
+                    tiltBaselineQuat.x, tiltBaselineQuat.y, tiltBaselineQuat.z, tiltBaselineQuat.w,
+                    tiltSpinOut
+            );
+            tiltSpinX = tiltSpinOut[0];
+            tiltSpinY = tiltSpinOut[1];
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {
+        }
+    };
 
     /**
      * Adaptive layout radius — computed after apps are loaded in buildScene.
@@ -777,7 +827,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             "pref_sphere_scale",
             "pref_sphere_position",
             "pref_gesture_capture_scale_percent",
-            SphereMath.PREF_INVERSE_SPHERE
+            SphereMath.PREF_INVERSE_SPHERE,
+            SphereMath.PREF_TILT_TO_LOOK_GLOBAL,
+            SphereMath.PREF_TILT_TO_LOOK_PERMANENT
     );
 
     /**
@@ -973,6 +1025,12 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
                 : SphereMath.PREF_INVERSE_SPHERE;
         inverseSphere = prefs.getBoolean(invKey, false);
 
+        boolean globalTilt = prefs.getBoolean(SphereMath.PREF_TILT_TO_LOOK_GLOBAL, true);
+        String tiltKey = pinnedGroupName != null
+                ? "pref_tilt_to_look_" + pinnedGroupName
+                : SphereMath.PREF_TILT_TO_LOOK_PERMANENT;
+        tiltToLookEnabled = SphereMath.isTiltToLookEffective(globalTilt, prefs.getBoolean(tiltKey, true));
+
         // Target FPS
         try {
             String defaultFpsStr = prefs.getString("pref_target_fps", "120");
@@ -1048,7 +1106,12 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         String invKey = pinnedGroupName != null
                 ? SphereMath.PREF_INVERSE_SPHERE + "_" + pinnedGroupName
                 : SphereMath.PREF_INVERSE_SPHERE;
+        String tiltKey = pinnedGroupName != null
+                ? "pref_tilt_to_look_" + pinnedGroupName
+                : SphereMath.PREF_TILT_TO_LOOK_PERMANENT;
         sb.append(prefs.getBoolean(invKey, false)).append('|');
+        sb.append(prefs.getBoolean(SphereMath.PREF_TILT_TO_LOOK_GLOBAL, true)).append('|');
+        sb.append(prefs.getBoolean(tiltKey, true)).append('|');
 
         // System-wallpaper mirror: changing the system wallpaper or granting
         // MANAGE_EXTERNAL_STORAGE must both trigger a background rebuild on next
@@ -1226,6 +1289,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         float vpW = camera.viewportWidth  > 0 ? camera.viewportWidth  : Gdx.graphics.getWidth();
         float vpH = camera.viewportHeight > 0 ? camera.viewportHeight : Gdx.graphics.getHeight();
         updateCameraForCurrentMode(vpW, vpH);
+        updateTiltSensorRegistration();
 
         // ─── Reset animation state on rebuild ────────────────────────────
         // applyConfig disposes all decals so any in-flight launch animation
@@ -2669,6 +2733,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
 
         // ─── Update physics ─────────────────────────────────────────────
         updatePhysics(delta);
+        updateTiltCamera(delta);
 
         // ─── Update page visibility ─────────────────────────────────────
         updatePageVisibility(delta);
@@ -3999,6 +4064,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             idleTimer = IDLE_DELAY;
             idleBlend = 1f;
         }
+        updateTiltSensorRegistration();
     }
 
     private void updateCameraForCurrentMode(float vpW, float vpH) {
@@ -4022,6 +4088,38 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         applyTiltToCamera();
     }
 
+    private void updateTiltCamera(float delta) {
+        if (!tiltToLookEnabled || !sensorRegistered || !hasTiltBaseline) {
+            return;
+        }
+        if (userInteracting) {
+            // Re-anchor neutral posture while user is actively dragging
+            tiltBaselineQuat.slerp(rawSensorQuat, Math.min(1f, delta * 2.0f));
+            return;
+        }
+        if (revertActive || launchingNodeIdx >= 0) {
+            return;
+        }
+        if (Math.abs(tiltSpinX) > 0.001f || Math.abs(tiltSpinY) > 0.001f) {
+            float dragSign = SphereMath.getDragRotationSign(inverseSphere);
+            float maxRadPerSec = SphereMath.TILT_MAX_SPIN_RAD_PER_SEC * rotationSpeedFactor;
+            float degY = (float) Math.toDegrees(tiltSpinY * maxRadPerSec * delta * dragSign);
+            float degX = (float) Math.toDegrees(-tiltSpinX * maxRadPerSec * delta * dragSign);
+
+            if (Math.abs(degY) > 1e-4f) {
+                tmpQuat.setFromAxis(Vector3.Y, degY);
+                sphereRotation.mulLeft(tmpQuat);
+            }
+            if (Math.abs(degX) > 1e-4f) {
+                tmpQuat.setFromAxis(Vector3.X, degX);
+                sphereRotation.mulLeft(tmpQuat);
+            }
+            // Suppress idle auto-spin while actively tilting so it spins only in the tilted direction
+            idleTimer = 0f;
+            idleBlend = 0f;
+        }
+    }
+
     private void applyTiltToCamera() {
         if (camera == null) return;
         if (inverseSphere) {
@@ -4034,6 +4132,33 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             camera.lookAt(baseCamPos.x, baseCamPos.y, 0f);
         }
         camera.update();
+    }
+
+    private void updateTiltSensorRegistration() {
+        boolean shouldListen = tiltToLookEnabled && isVisible && (activityMode || permanentSphereEnabled);
+        if (shouldListen && !sensorRegistered) {
+            if (sensorManager == null) {
+                sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
+                if (sensorManager != null) {
+                    rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+                }
+            }
+            if (sensorManager != null && rotationSensor != null) {
+                hasTiltBaseline = false;
+                tiltSpinX = 0f;
+                tiltSpinY = 0f;
+                sensorRegistered = sensorManager.registerListener(
+                        tiltSensorListener, rotationSensor, SensorManager.SENSOR_DELAY_GAME);
+            }
+        } else if (!shouldListen && sensorRegistered) {
+            if (sensorManager != null) {
+                sensorManager.unregisterListener(tiltSensorListener);
+            }
+            sensorRegistered = false;
+            hasTiltBaseline = false;
+            tiltSpinX = 0f;
+            tiltSpinY = 0f;
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -4068,6 +4193,11 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         // cycle (the paired finger-up events are dropped when the window loses focus).
         pinchActive = false;
         userInteracting = false;
+        if (sensorRegistered && sensorManager != null) {
+            sensorManager.unregisterListener(tiltSensorListener);
+            sensorRegistered = false;
+            hasTiltBaseline = false;
+        }
         Log.d(TAG, "Paused");
     }
 
@@ -4083,6 +4213,10 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
     @Override
     public void dispose() {
         Log.i(TAG, "Disposing SphereEngine...");
+        if (sensorRegistered && sensorManager != null) {
+            sensorManager.unregisterListener(tiltSensorListener);
+            sensorRegistered = false;
+        }
 
         // ─── Unregister preference listener ────────────────────────────
         // Must be unregistered explicitly — SharedPreferences.WeakHashMap will
