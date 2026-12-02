@@ -239,6 +239,8 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
     private float iconSize;                // Configurable icon dimensions
     private float rotationSpeedFactor;     // Multiplier for auto-spin and fling
     private float sphereScale = 1.0f;      // Custom size multiplier from position editor
+    private boolean inverseSphere = false; // Inside-out full-screen view
+    private final Vector3 baseCamPos = new Vector3();
 
     /**
      * Adaptive layout radius — computed after apps are loaded in buildScene.
@@ -774,7 +776,8 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             "pref_sphere_y",
             "pref_sphere_scale",
             "pref_sphere_position",
-            "pref_gesture_capture_scale_percent"
+            "pref_gesture_capture_scale_percent",
+            SphereMath.PREF_INVERSE_SPHERE
     );
 
     /**
@@ -965,6 +968,11 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         }
         rotationSpeedFactor = MathUtils.clamp(speedPref / 100f, 0.1f, 3.0f);
 
+        String invKey = pinnedGroupName != null
+                ? SphereMath.PREF_INVERSE_SPHERE + "_" + pinnedGroupName
+                : SphereMath.PREF_INVERSE_SPHERE;
+        inverseSphere = prefs.getBoolean(invKey, false);
+
         // Target FPS
         try {
             String defaultFpsStr = prefs.getString("pref_target_fps", "120");
@@ -1036,6 +1044,11 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         sb.append(prefs.getString(posKey, prefs.getString("pref_sphere_position", "center"))).append('|');
         sb.append(prefs.getFloat(xKey, prefs.getFloat("pref_sphere_x", 0f))).append('|');
         sb.append(prefs.getFloat(yKey, prefs.getFloat("pref_sphere_y", 0f))).append('|');
+
+        String invKey = pinnedGroupName != null
+                ? SphereMath.PREF_INVERSE_SPHERE + "_" + pinnedGroupName
+                : SphereMath.PREF_INVERSE_SPHERE;
+        sb.append(prefs.getBoolean(invKey, false)).append('|');
 
         // System-wallpaper mirror: changing the system wallpaper or granting
         // MANAGE_EXTERNAL_STORAGE must both trigger a background rebuild on next
@@ -1212,18 +1225,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         // ─── Update camera position for new radius ───────────────────────
         float vpW = camera.viewportWidth  > 0 ? camera.viewportWidth  : Gdx.graphics.getWidth();
         float vpH = camera.viewportHeight > 0 ? camera.viewportHeight : Gdx.graphics.getHeight();
-        
-        float[] dxDyScale = new float[3];
-        getActivePositionAndScale(dxDyScale);
-        float dx = dxDyScale[0];
-        float dy = dxDyScale[1];
-        float scale = dxDyScale[2];
-        sphereScale = scale;
-        
-        float camDist = computeCameraDistance(vpW, vpH) / scale;
-        camera.position.set(-dx, -dy, camDist);
-        camera.lookAt(-dx, -dy, 0f);
-        camera.update();
+        updateCameraForCurrentMode(vpW, vpH);
 
         // ─── Reset animation state on rebuild ────────────────────────────
         // applyConfig disposes all decals so any in-flight launch animation
@@ -2092,7 +2094,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
                     float visualRadius = (effRadius * (screenW / 16f)) * scale;
 
                     float dist = com.badlogic.gdx.math.Vector2.dst(x, y, centerX, centerY);
-                    if (dist > visualRadius) {
+                    if (!inverseSphere && dist > visualRadius) {
                         fanOutAndFinish();
                     }
                     return true;
@@ -2199,8 +2201,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
                 // Convert screen-space drag to rotation angles
                 // deltaX → rotate around Y axis (horizontal drag = horizontal spin)
                 // deltaY → rotate around X axis (vertical drag = vertical spin)
-                float angleY = deltaX * ROTATION_SENSITIVITY;
-                float angleX = deltaY * ROTATION_SENSITIVITY;
+                float dragSign = SphereMath.getDragRotationSign(inverseSphere);
+                float angleY = deltaX * ROTATION_SENSITIVITY * dragSign;
+                float angleX = deltaY * ROTATION_SENSITIVITY * dragSign;
 
                 // Pre-multiply: apply rotation in WORLD space so horizontal drags
                 // always spin around the screen-vertical Y axis.
@@ -2269,10 +2272,11 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
 
                 // Map screen-space fling velocity to angular velocity, scaled
                 // by the user's rotation speed preference.
+                float dragSign = SphereMath.getDragRotationSign(inverseSphere);
                 angularVelocity.set(
-                        velocityY * FLING_SENSITIVITY * rotationSpeedFactor,   // X axis
-                        velocityX * FLING_SENSITIVITY * rotationSpeedFactor,  // Y axis
-                        0f                                                       // No Z
+                        velocityY * FLING_SENSITIVITY * rotationSpeedFactor * dragSign,   // X axis
+                        velocityX * FLING_SENSITIVITY * rotationSpeedFactor * dragSign,   // Y axis
+                        0f                                                                // No Z
                 );
 
                 // Clamp maximum angular velocity to prevent seizure-inducing spins
@@ -2366,8 +2370,9 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
                 // Rotate sphere using the same sensitivity and world-space
                 // pre-multiplication as the one-finger pan() handler so the
                 // feel is identical regardless of which gesture is used.
-                float angleY = deltaX * ROTATION_SENSITIVITY;
-                float angleX =  deltaY * ROTATION_SENSITIVITY;
+                float dragSign = SphereMath.getDragRotationSign(inverseSphere);
+                float angleY = deltaX * ROTATION_SENSITIVITY * dragSign;
+                float angleX = deltaY * ROTATION_SENSITIVITY * dragSign;
 
                 tmpQuat.setFromAxis(Vector3.Y, (float) Math.toDegrees(angleY));
                 sphereRotation.mulLeft(tmpQuat);
@@ -2724,7 +2729,7 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         boolean shouldDrawSphere = activityMode || pinnedGroupName != null || (permanentSphereEnabled && !MyWallpaperService.isActivityActive);
 
         // ─── Layer 2: Group Backdrop Meshes ─────────────────────────────
-        if (shouldDrawSphere && groupBackdrops != null && groupBackdrops.size > 0 && pageVisibility > 0.01f) {
+        if (shouldDrawSphere && !inverseSphere && groupBackdrops != null && groupBackdrops.size > 0 && pageVisibility > 0.01f) {
             renderGroupBackdrops();
         }
 
@@ -3265,13 +3270,27 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             Vector3 rotatedPos = getRotatedPosition(nodeIdx);
 
             // ─── Depth-based scale and alpha ─────────────────────────────
-            // Compute BEFORE scaling by pageVisibility (rotatedPos.z must be
-            // in the raw sphere-space range [-R, +R] for the formula to hold).
-            // Camera is at +Z; higher z = closer to camera = larger/brighter.
-            // Uses effectiveRadius so the depth formula matches actual node placement.
-            float nd = MathUtils.clamp((rotatedPos.z / effectiveRadius + 1f) * 0.5f, 0f, 1f);
-            float depthScale = 0.5f + 0.5f * nd;    // far icons half size
-            float depthAlpha = 0.35f + 0.65f * nd;  // far icons dimmed
+            float depthScale;
+            float depthAlpha;
+            if (inverseSphere) {
+                float forwardDot = SphereMath.computeForwardDot(
+                        rotatedPos.x, rotatedPos.y, rotatedPos.z,
+                        camera.direction.x, camera.direction.y, camera.direction.z,
+                        effectiveRadius);
+                if (!SphereMath.isInverseIconVisible(forwardDot)) {
+                    continue;
+                }
+                depthScale = SphereMath.computeInverseDepthScale(forwardDot);
+                depthAlpha = SphereMath.computeInverseEdgeAlpha(forwardDot);
+            } else {
+                // Compute BEFORE scaling by pageVisibility (rotatedPos.z must be
+                // in the raw sphere-space range [-R, +R] for the formula to hold).
+                // Camera is at +Z; higher z = closer to camera = larger/brighter.
+                // Uses effectiveRadius so the depth formula matches actual node placement.
+                float nd = MathUtils.clamp((rotatedPos.z / effectiveRadius + 1f) * 0.5f, 0f, 1f);
+                depthScale = 0.5f + 0.5f * nd;    // far icons half size
+                depthAlpha = 0.35f + 0.65f * nd;  // far icons dimmed
+            }
 
             // ─── Per-icon launch animation multipliers ───────────────────
             // isLaunching: only true for the icon whose index matches launchingNodeIdx.
@@ -3748,6 +3767,16 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         for (int i = 0; i < appNodes.size(); i++) {
             Vector3 rotatedPos = getRotatedPosition(i);
 
+            if (inverseSphere) {
+                float forwardDot = SphereMath.computeForwardDot(
+                        rotatedPos.x, rotatedPos.y, rotatedPos.z,
+                        camera.direction.x, camera.direction.y, camera.direction.z,
+                        effectiveRadius);
+                if (!SphereMath.isInverseIconVisible(forwardDot)) {
+                    continue;
+                }
+            }
+
             if (Intersector.intersectRaySphere(pickRay, rotatedPos, hitRadius, tmpVec)) {
                 // Squared distance avoids sqrt per node.
                 float dist = pickRay.origin.dst2(tmpVec);
@@ -3972,6 +4001,41 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
         }
     }
 
+    private void updateCameraForCurrentMode(float vpW, float vpH) {
+        if (camera == null) return;
+        camera.fieldOfView = SphereMath.getFovDegrees(inverseSphere);
+        if (inverseSphere) {
+            sphereScale = 1.0f;
+            baseCamPos.set(0f, 0f, 0f);
+            camera.far = Math.max(100f, sphereRadius * 2f + 10f);
+        } else {
+            float[] dxDyScale = new float[3];
+            getActivePositionAndScale(dxDyScale);
+            float dx = dxDyScale[0];
+            float dy = dxDyScale[1];
+            float scale = dxDyScale[2];
+            sphereScale = scale;
+            float camDist = computeCameraDistance(vpW, vpH) / scale;
+            baseCamPos.set(-dx, -dy, camDist);
+            camera.far = 100f;
+        }
+        applyTiltToCamera();
+    }
+
+    private void applyTiltToCamera() {
+        if (camera == null) return;
+        if (inverseSphere) {
+            camera.position.set(0f, 0f, 0f);
+            camera.direction.set(0f, 0f, -1f);
+            camera.up.set(0f, 1f, 0f);
+        } else {
+            camera.position.set(baseCamPos.x, baseCamPos.y, baseCamPos.z);
+            camera.up.set(0f, 1f, 0f);
+            camera.lookAt(baseCamPos.x, baseCamPos.y, 0f);
+        }
+        camera.update();
+    }
+
     // ═══════════════════════════════════════════════════════════════════════
     //  ApplicationListener — Lifecycle methods
     // ═══════════════════════════════════════════════════════════════════════
@@ -3988,18 +4052,10 @@ public class SphereEngine implements ApplicationListener, AndroidWallpaperListen
             // after an orientation change the binding dimension may flip, so we
             // always recalculate to keep the sphere+icons inside the screen.
             if (width > 0 && height > 0) {
-                float[] dxDyScale = new float[3];
-                getActivePositionAndScale(dxDyScale);
-                float dx = dxDyScale[0];
-                float dy = dxDyScale[1];
-                float scale = dxDyScale[2];
-                sphereScale = scale;
-                
-                float camDist = computeCameraDistance(width, height) / scale;
-                camera.position.set(-dx, -dy, camDist);
-                camera.lookAt(-dx, -dy, 0f);
+                updateCameraForCurrentMode(width, height);
+            } else {
+                camera.update();
             }
-            camera.update();
         }
 
         Log.i(TAG, "Resized to " + width + "x" + height);

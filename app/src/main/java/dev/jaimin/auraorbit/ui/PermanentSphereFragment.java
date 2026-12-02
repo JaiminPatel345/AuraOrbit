@@ -113,11 +113,27 @@ public class PermanentSphereFragment extends Fragment {
         view.findViewById(R.id.btn_select_apps).setOnClickListener(v -> navigateTo(new AppPickerFragment()));
 
         // Sphere Position
+        View btnSpherePosition = view.findViewById(R.id.btn_sphere_position);
         tvSpherePositionStatus = view.findViewById(R.id.tv_sphere_position_status);
-        updateSpherePositionStatus();
-        view.findViewById(R.id.btn_sphere_position).setOnClickListener(v -> {
+        btnSpherePosition.setOnClickListener(v -> {
             startActivity(new android.content.Intent(requireContext(), SpherePositionEditorActivity.class));
         });
+
+        // Inverse Sphere switch
+        MaterialSwitch switchInverse = view.findViewById(R.id.switch_inverse_sphere);
+        if (switchInverse != null) {
+            boolean inverseEnabled = prefs.getBoolean(dev.jaimin.auraorbit.SphereMath.PREF_INVERSE_SPHERE, false);
+            switchInverse.setChecked(inverseEnabled);
+            btnSpherePosition.setEnabled(!inverseEnabled);
+            btnSpherePosition.setAlpha(inverseEnabled ? 0.45f : 1.0f);
+            switchInverse.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                prefs.edit().putBoolean(dev.jaimin.auraorbit.SphereMath.PREF_INVERSE_SPHERE, isChecked).apply();
+                btnSpherePosition.setEnabled(!isChecked);
+                btnSpherePosition.setAlpha(isChecked ? 0.45f : 1.0f);
+                updateSpherePositionStatus();
+            });
+        }
+        updateSpherePositionStatus();
 
         // Device Wallpaper
         tvBackgroundStatus = view.findViewById(R.id.tv_wallpaper_status);
@@ -342,6 +358,10 @@ public class PermanentSphereFragment extends Fragment {
 
     private void updateSpherePositionStatus() {
         if (tvSpherePositionStatus == null) return;
+        if (prefs.getBoolean(dev.jaimin.auraorbit.SphereMath.PREF_INVERSE_SPHERE, false)) {
+            tvSpherePositionStatus.setText("Full screen (Inverse)");
+            return;
+        }
         String position = prefs.getString(PREF_SPHERE_POSITION, "center");
         String display = "Center";
         if ("top".equals(position)) display = "Top";
