@@ -1,10 +1,22 @@
-# AuraOrbit 🌍✨ (v3.0.2)
+# AuraOrbit 🌍✨ (v3.1.0)
+
+> **NEW in v3.1.0:** **Inverse Sphere** (inside-out full-screen sphere view from the center) and **Tilt-to-Look** (permissionless joystick-style phone tilt control across both normal and Inverse spheres).
 
 **AuraOrbit** is a next-generation Android application featuring a fully interactive 3D sphere that orbits your favorite apps right on your home screen via customizable widgets or a standalone immersive launcher mode. Built on the high-performance libGDX game engine, it leverages a golden angle Fibonacci distribution to plot your apps perfectly in a 3D space, supporting true 120 FPS hardware refresh rates!
 
 <img src="docs/images/homescreen-sphere.png" alt="Homescreen Sphere" width="300">
 
-## 🚀 Core Features (v3.0.0)
+## 🚀 Core Features (v3.1.0)
+
+**Inverse Sphere Mode (NEW)**
+- Step inside the center of the sphere in a full-screen inside-out view where top/bottom/edge apps appear closer and larger while center apps sit farther away
+- Enable independently for Permanent Sphere or any individual Widget Sphere, with a top-right `X` close button in widget mode
+
+<img src="docs/images/inverse-sphere.jpg" alt="Inverse Sphere Mode" width="300">
+
+**Tilt-to-Look (NEW)**
+- Spin the sphere continuously in any direction by tilting your phone—just like a game controller—until you return to your neutral angle
+- Zero extra permissions required (`TYPE_ROTATION_VECTOR`), with a global master switch on the Dashboard and individual overrides per Widget and Permanent Sphere
 
 **3D Sphere Engine**
 - Rotate apps with natural quaternion-based momentum at up to 120 FPS (30/60/90/120 selectable)
@@ -73,7 +85,7 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 ## ⚙️ Configuration
 
-Once installed, you can open the **AuraOrbit settings dashboard (v3.0.0)** from your launcher to:
+Once installed, you can open the **AuraOrbit settings dashboard (v3.1.0)** from your launcher to:
 - Configure Permanent Sphere wallpaper or create custom 3D Widget Spheres.
 - Select which apps appear on your orbit via dedicated app selection dialogs.
 - Apply third-party icon packs directly to your 3D sphere.

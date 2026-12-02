@@ -54,6 +54,8 @@ public class SphereModeActivity extends AndroidApplication {
     
     private SphereEngine sphereEngine;
     private boolean pendingOpenHaptic = false;
+    private android.widget.ImageButton btnCloseInverse;
+    private String currentGroupName;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -157,6 +159,11 @@ public class SphereModeActivity extends AndroidApplication {
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT);
         container.addView(glView, glParams);
+
+        currentGroupName = groupName;
+        btnCloseInverse = createInverseCloseButton();
+        container.addView(btnCloseInverse);
+        updateInverseCloseButton();
         
         // Close the activity if the user touches the blurred background outside the sphere
         container.setOnClickListener(v -> {
@@ -239,6 +246,8 @@ public class SphereModeActivity extends AndroidApplication {
             if (groupName != null) {
                 pendingOpenHaptic = true;
             }
+            currentGroupName = groupName;
+            updateInverseCloseButton();
             sphereEngine.setPinnedGroupName(groupName);
         }
     }
@@ -254,6 +263,7 @@ public class SphereModeActivity extends AndroidApplication {
         // Always hide system bars on resume to ensure the activity stays immersive
         // if the user pulled down the notification shade.
         hideSystemBars();
+        updateInverseCloseButton();
 
         if (pendingOpenHaptic) {
             pendingOpenHaptic = false;
@@ -325,5 +335,62 @@ public class SphereModeActivity extends AndroidApplication {
         public void setBounds(@NonNull android.graphics.Rect bounds) {
             super.setBounds(customLeft, customTop, customRight, customBottom);
         }
+    }
+
+    private android.widget.ImageButton createInverseCloseButton() {
+        float density = getResources().getDisplayMetrics().density;
+        int sizePx = Math.round(44 * density);
+        int padPx = Math.round(10 * density);
+        int baseMarginPx = Math.round(16 * density);
+
+        android.widget.ImageButton btn = new android.widget.ImageButton(this);
+        btn.setImageResource(android.R.drawable.ic_menu_close_clear_cancel);
+        btn.setColorFilter(android.graphics.Color.WHITE);
+        btn.setContentDescription("Close sphere");
+        btn.setPadding(padPx, padPx, padPx, padPx);
+        btn.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(0xB312141E);
+        bg.setStroke(Math.max(1, Math.round(1.5f * density)), 0x80FFFFFF);
+        btn.setBackground(bg);
+        btn.setElevation(6 * density);
+
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
+                sizePx, sizePx, android.view.Gravity.TOP | android.view.Gravity.END);
+        lp.setMargins(baseMarginPx, baseMarginPx, baseMarginPx, baseMarginPx);
+        btn.setLayoutParams(lp);
+
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(btn, (v, insets) -> {
+            androidx.core.graphics.Insets sys = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            android.widget.FrameLayout.LayoutParams p =
+                    (android.widget.FrameLayout.LayoutParams) v.getLayoutParams();
+            p.topMargin = baseMarginPx + sys.top;
+            p.rightMargin = baseMarginPx + sys.right;
+            v.setLayoutParams(p);
+            return insets;
+        });
+
+        btn.setOnClickListener(v -> {
+            if (sphereEngine != null) {
+                sphereEngine.fanOutAndFinish();
+            } else {
+                finish();
+            }
+        });
+        return btn;
+    }
+
+    private void updateInverseCloseButton() {
+        if (btnCloseInverse == null) return;
+        android.content.SharedPreferences prefs =
+                androidx.preference.PreferenceManager.getDefaultSharedPreferences(this);
+        String invKey = currentGroupName != null
+                ? SphereMath.PREF_INVERSE_SPHERE + "_" + currentGroupName
+                : SphereMath.PREF_INVERSE_SPHERE;
+        boolean inverse = prefs.getBoolean(invKey, false);
+        btnCloseInverse.setVisibility(inverse ? android.view.View.VISIBLE : android.view.View.GONE);
     }
 }

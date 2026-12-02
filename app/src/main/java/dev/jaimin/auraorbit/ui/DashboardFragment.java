@@ -64,7 +64,7 @@ public class DashboardFragment extends Fragment {
                         .getPackageInfo(requireContext().getPackageName(), 0).versionName;
                 tvAppVersion.setText("v" + versionName);
             } catch (Exception e) {
-                tvAppVersion.setText("v3.0.2");
+                tvAppVersion.setText("v3.1.0");
             }
         }
 
@@ -117,6 +117,15 @@ public class DashboardFragment extends Fragment {
                     HapticHelper.tickIconHit(buttonView, requireContext());
                 }
             });
+        }
+
+        // Tilt-to-Look (Global Master Switch)
+        MaterialSwitch switchTiltGlobal = view.findViewById(R.id.switch_tilt_to_look_global);
+        if (switchTiltGlobal != null) {
+            switchTiltGlobal.setChecked(prefs.getBoolean(dev.jaimin.auraorbit.SphereMath.PREF_TILT_TO_LOOK_GLOBAL, true));
+            switchTiltGlobal.setOnCheckedChangeListener((buttonView, isChecked) ->
+                prefs.edit().putBoolean(dev.jaimin.auraorbit.SphereMath.PREF_TILT_TO_LOOK_GLOBAL, isChecked).apply()
+            );
         }
 
         // GitHub link
